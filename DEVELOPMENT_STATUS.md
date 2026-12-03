@@ -4,7 +4,7 @@ Updated December 3, 2026 (IST).
 
 ## Current phase
 
-The editable DaVinci Resolve Free handoff is the primary workflow. Compatible-media exports and enhanced diagnostics are published. Optional headless MP4 delivery from the same saved cut plan is implemented. The remaining milestone is the Windows Resolve Free import, playback and render check.
+The editable DaVinci Resolve Free handoff is the primary workflow. Compatible-media exports and enhanced diagnostics are published. Optional headless MP4 delivery from the same saved cut plan is implemented. The Windows Resolve Free acceptance check is paused at timeline import.
 
 ## Measured development interval
 
@@ -23,7 +23,7 @@ The editable DaVinci Resolve Free handoff is the primary workflow. Compatible-me
 | Headless CPU MP4 | Implemented and verified with FFmpeg. | A full 1080 × 1920, 30 fps render produced 900 H.264 frames and 30.000 seconds of AAC audio. Full decode passed. Short renders passed at 24, 25, 30, 48, 50 and 60 fps. Short 2160p renders also passed in 16:9 and 4:5. An integration test checks each packet timestamp, decoded cut boundaries, soundtrack loop timing, camera-audio gaps, selectable subtitles, source preservation and cancellation. |
 | Headless finishing | Implemented. | Decoded CPU tests verify fill, fit, the warm look and a dip to black without dropping frames. Additional look presets are selectable. HDR delivery uses Resolve's color-managed workflow. |
 | Optional NVIDIA encoding | Implemented. Physical verification pending. | The real encoder probe in this environment selected CPU fallback. Tests cover missing-NVENC fallback and explicit NVENC failure. Actual accelerated encoding on the RTX 3050 requires the laptop. |
-| Resolve Free import, sound and delivery | Windows acceptance check pending. | An earlier FCPXML import produced no visible result on the laptop. Final Cut Pro 7 XML and compatible-media playback still require an in-app check. |
+| Resolve Free import, sound and delivery | Paused after failed Windows import tests. | Final Cut Pro 7 XML and an independently generated OTIOZ diagnostic bundle both returned to an empty project in Resolve 20 on Windows. An earlier FCPXML attempt also produced no visible timeline. Resolve media playback and rendering remain unverified. |
 
 Local Python 3.12 and FFmpeg 7.1.5 verification completed with 21 passes and two Windows-only skips. The full CLI render and decode also passed. A fresh wheel built from the source distribution contains the MP4 command and excludes the removed standalone editor modules. The installed wheel passed the Resolve media probe.
 
@@ -33,9 +33,13 @@ Local Python 3.12 and FFmpeg 7.1.5 verification completed with 21 passes and two
 - `5f21aa5` keeps copied media aligned to the original conformed source trims. [Linux and Windows CI](https://github.com/naman-cell-eng/AI_VIDEO_STUDIO/actions/runs/47125738322) passed.
 - `4a91715` adds optional MP4 delivery, shared soundtrack preparation and the Resolve media probe. [Linux and Windows CI](https://github.com/naman-cell-eng/AI_VIDEO_STUDIO/actions/runs/47127025143) passed.
 
-## Exact next action on Windows
+## Resume Windows acceptance testing
 
-From the updated repository with FFmpeg installed, choose a fresh test folder name and run these commands in PowerShell.
+The failed XML contained ten cuts spanning 900 frames at 30 fps. The diagnostic OTIOZ bundled the same cuts and test media. The separate 30-second MP4 preview fully decoded outside Resolve. The cause of the timeline import failure is still open.
+
+1. Drag the preview MP4 into the Media Pool of a blank Resolve project. Record whether it appears and plays.
+2. Reproduce one failed timeline import. Note whether the Load XML or Load OTIO dialog appears, then choose **Help → Create Diagnostics Log on Desktop** and inspect the log for that attempt.
+3. After isolating the failure, verify the built-in Resolve fixture. From the updated repository with FFmpeg installed, choose a fresh test folder name and run these commands in PowerShell.
 
 ```powershell
 .\.venv\Scripts\python.exe -m ai_studio resolve-demo ".\ResolveTest"
