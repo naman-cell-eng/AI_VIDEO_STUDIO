@@ -1,7 +1,4 @@
-import hashlib
-import json
 import shutil
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,8 +8,7 @@ from ai_studio.analysis import analyze
 from ai_studio.audio import detect_onsets
 from ai_studio.director import PRESETS, STYLES, generate, interpret
 from ai_studio.media import MediaTools
-from ai_studio.project import Clip, Export, Project, StudioError, load_project, save_project
-from ai_studio.render import pieces, render
+from ai_studio.project import Project, StudioError, load_project, save_project
 
 
 @pytest.fixture
@@ -39,21 +35,16 @@ def media(tmp_path, tools):
     return video, image, music
 
 
-def metadata(tools, path):
-    return json.loads(tools.capture([tools.ffprobe, "-v", "error", "-show_streams",
-                                     "-show_format", "-of", "json", str(path)]))
-
 
 def test_prompt_and_preset_profiles():
-    brief = interpret('30-second cinematic travel reel, dramatic transitions, warm grading, smooth slow '
-                      'motion and music-synchronised cuts; vertical, title "Sunset on the Ridge"',
-                      "Custom", 8)
-    assert (brief.target, brief.preset, brief.grade, brief.ratio) == (30, "Travel", "warm", "9:16")
-    assert brief.transitions == ("fadeblack", "cut", "zoomin")
-    assert brief.synchronize and brief.speed == .65
+    brief = interpret('30-second cinematic campus reel, warm grading, music-synchronised cuts; '
+                      'vertical, title it "Sunset on the Ridge"', "Custom", 8)
+    assert (brief.target, brief.preset, brief.ratio) == (30, "Cinematic", "9:16")
+    assert brief.synchronize and brief.finishing_requested
     assert brief.title == "Sunset on the Ridge"
-    assert len(set(STYLES.values())) == len(PRESETS) == 12
-    assert interpret("no slow motion, no transitions", "Sports", 12).speed == 1
+    assert len(set(STYLES.values())) == len(PRESETS) == 5
+    assert not interpret("ignore the beat", "High Energy", 12).synchronize
+    assert interpret("high-energy with rapid cuts", "Custom", 30).shot < STYLES["High Energy"].shot
 
 
 def test_impulse_timing():
@@ -87,31 +78,6 @@ def test_analysis_and_generation(tools, media, tmp_path):
     assert load_project(path).music == str(music)
 
 
-def test_cpu_render_with_transition_music_ramp_and_title(tools, media, tmp_path):
-    video, image, music = media
-    before = {path: hashlib.sha256(path.read_bytes()).digest() for path in media}
-    assets = [tools.probe(path) for path in (video, image)]
-    project = Project(assets=assets, music=str(music), title="A 100% sunrise: the sky's glow",
-                      export=Export("9:16", 720, 24, "Standard", "CPU"))
-    project.clips = [
-        Clip(assets[0].path, .2, 1.5, .8, "warm", ramp=True, zoom=.045, stabilize=True),
-        Clip(assets[1].path, 0, 1.5, grade="vivid", transition="fade", overlap=.25, zoom=.12),
-    ]
-    assert [p.frames for p in pieces(project.placements())] == [30, 6, 30]
-    output = tmp_path / "delivery.mp4"
-    result = render(project, output, tools)
-    assert result.duration == 2.75
-    streams = metadata(tools, output)["streams"]
-    assert (streams[0]["width"], streams[0]["height"], int(streams[0]["nb_frames"])) == (720, 1280, 66)
-    assert streams[1]["codec_name"] == "aac"
-    assert float(streams[1]["duration"]) == pytest.approx(2.75, abs=.035)
-    assert all(hashlib.sha256(path.read_bytes()).digest() == digest for path, digest in before.items())
-    with pytest.raises(StudioError, match="already exists"):
-        render(project, output, tools)
-    with pytest.raises(StudioError, match="source file"):
-        render(project, video, tools)
-    assert not list(tmp_path.glob(".studio-render-*"))
-
 
 def test_media_failure_and_bad_project(tools, tmp_path):
     corrupt = tmp_path / "corrupt.mp4"
@@ -138,80 +104,40 @@ def test_scene_detection_on_hard_cut(tools, tmp_path):
 def test_beat_aligned_first_cut():
     from ai_studio.analysis import Analysis, Scene
     from ai_studio.audio import Beats
-    from ai_studio.director import _build
+    from ai_studio.director import plan_shots
     from ai_studio.project import Asset
 
     assets = [Asset(f"/source-{index}.mp4", "video", 10, 640, 360, 30, 0) for index in range(4)]
     reading = Analysis([
-        Scene(asset, 0, 10, .8, .8, .2, 0, (.5, .5), (.5, .5), index, (index / 4, 0, 0))
+        Scene(asset, 0, 10, .8, .8, .2, 0, index, (index / 4, 0, 0))
         for index, asset in enumerate(assets)
     ], [], 0)
     project = Project(assets=assets, target=8, preset="High Energy")
     brief = interpret("hard cuts to the beat", project.preset, project.target)
     expected_beat = .98
-    project.clips = _build(project, brief, reading, Beats((expected_beat, 2, 3, 4, 5, 6, 7)), None)
+    project.clips = plan_shots(project, brief, reading, Beats((expected_beat, 2, 3, 4, 5, 6, 7)))
     assert len(project.clips) == 4
     assert project.placements()[1].start_frame / project.export.fps == pytest.approx(expected_beat, abs=.02)
 
 
-def test_short_4k_export_lut_and_cpu_fallback(tools, tmp_path):
-    image = tmp_path / "Red.png"
-    Image.new("RGB", (640, 360), (220, 30, 30)).save(image)
-    lut = tmp_path / "Swap red and blue.cube"
-    lut.write_text("LUT_3D_SIZE 2\n" + "\n".join(
-        f"{blue} {green} {red}" for blue in range(2) for green in range(2) for red in range(2)
-    ) + "\n", encoding="ascii")
-    source = tools.probe(image)
-    project = Project(assets=[source], clips=[Clip(source.path, 0, .17)], lut=str(lut),
-                      export=Export("16:9", 2160, 24, "Standard", "NVIDIA"))
-    # Exercise the fallback path independently of the runner's physical hardware.
-    tools._nvenc = False
-    outcome = render(project, tmp_path / "2160p.mp4", tools)
-    streams = metadata(tools, outcome.path)["streams"]
-    assert outcome.encoder == "libx264"
-    assert (streams[0]["width"], streams[0]["height"], int(streams[0]["nb_frames"])) == (3840, 2160, 4)
-    pixels = tools.capture(tools.command(*tools.input(str(outcome.path)), "-vf", "scale=2:2",
-                                        "-frames:v", "1", "-threads", "1",
-                                        "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"))
-    assert pixels[2] > pixels[0] + 120
+def test_preset_pacing_and_curly_quoted_title():
+    from ai_studio.analysis import Analysis, Scene
+    from ai_studio.audio import Beats
+    from ai_studio.director import plan_shots
+    from ai_studio.project import Asset
 
-
-def test_cancellation_and_subtitle_mux(tools, media, tmp_path, monkeypatch):
-    from threading import Event
-
-    from ai_studio.project import Cancelled
-
-    image = tmp_path / "Still.png"
-    Image.new("RGB", (320, 180), (93, 110, 172)).save(image)
-    source = tools.probe(image)
-    project = Project(assets=[source], clips=[Clip(source.path, 0, .75)],
-                      export=Export("1:1", 720, 30, "Standard", "CPU"))
-    cancel = Event()
-    cancelled = tmp_path / "cancelled.mp4"
-
-    def stop_on_progress(fraction, status):
-        cancel.set()
-
-    with pytest.raises(Cancelled):
-        render(project, cancelled, tools, progress=stop_on_progress, cancel=cancel)
-    assert not cancelled.exists()
-    assert not list(tmp_path.glob(".studio-render-*"))
-    assert project.placements()
-
-    model = tmp_path / "test-local-model"
-    model.mkdir()
-    audio_source = tools.probe(media[0])
-    project.assets.append(audio_source)
-    project.clips = [Clip(audio_source.path, .1, .75)]
-    project.subtitle_model = str(model)
-
-    def stub(model_path, waveform, destination, cancel):
-        assert model_path == str(model)
-        assert waveform.read_bytes().startswith(b"RIFF")
-        destination.write_text("1\n00:00:00,000 --> 00:00:00,600\nTest caption\n", encoding="utf-8")
-        return True
-
-    monkeypatch.setattr("ai_studio.render.transcribe", stub)
-    outcome = render(project, tmp_path / "subtitle-track.mp4", tools)
-    assert outcome.subtitles
-    assert any(stream["codec_name"] == "mov_text" for stream in metadata(tools, outcome.path)["streams"])
+    media = [Asset(f"/footage-{index}.mp4", "video", 5, 1920, 1080, 30, 0) for index in range(40)]
+    analysis = Analysis([
+        Scene(asset, 0, 5, .8, .8, index / len(media), 0, index, (.3, .4, .5))
+        for index, asset in enumerate(media)
+    ], [], 0)
+    project = Project(assets=media)
+    cinematic = interpret("30-second cinematic reel, title ‘Between Classes’", "Custom", 30)
+    energy = interpret("30-second high-energy reel", "Custom", 30)
+    assert cinematic.title == "Between Classes"
+    story = plan_shots(project, cinematic, analysis, Beats(()))
+    fast = plan_shots(project, energy, analysis, Beats(()))
+    assert len(fast) > 2 * len(story)
+    assert float(round(sum(clip.duration for clip in story), 5)) == 30
+    assert float(round(sum(clip.duration for clip in fast), 5)) == 30
+    assert story[0].asset != fast[0].asset

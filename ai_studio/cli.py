@@ -1,4 +1,4 @@
-"""Automation interface for local generation, rendering and hardware diagnostics."""
+"""Build local, editable rough cuts for DaVinci Resolve Free."""
 
 from __future__ import annotations
 
@@ -7,11 +7,10 @@ import logging
 import sys
 from pathlib import Path
 
-from .director import PRESETS, generate
-from .media import MediaTools
-from .project import ENCODERS, FRAME_RATES, QUALITIES, RATIOS, RESOLUTIONS, Export, Project
-from .project import StudioError, load_project, save_project
-from .render import render
+from .director import PRESETS
+from .media import MEDIA_EXTENSIONS, MediaTools
+from .project import FRAME_RATES, RATIOS, RESOLUTIONS, Export, Project, StudioError, load_project, save_project
+from .resolve import export_resolve, prepare_resolve
 
 
 def _progress(quiet: bool):
@@ -27,33 +26,56 @@ def _progress(quiet: bool):
     return report
 
 
+def _new_project(args: argparse.Namespace, tools: MediaTools) -> Project:
+    assets = {}
+    music = str(args.music.resolve()) if args.music else ""
+    for item in args.media:
+        if item.is_dir():
+            paths = sorted(path for path in item.iterdir()
+                           if path.is_file() and path.suffix.lower() in MEDIA_EXTENSIONS)
+        else:
+            paths = [item]
+        for path in paths:
+            try:
+                asset = tools.probe(path)
+                assets[asset.path] = asset
+                if asset.kind == "audio" and not music:
+                    music = asset.path
+            except StudioError as exc:
+                print(f"Skipped {path.name}: {exc}", file=sys.stderr)
+    return Project(
+        name=args.output.stem, assets=list(assets.values()), music=music, prompt=args.prompt,
+        preset=args.preset, target=args.duration, export=Export(args.ratio, args.resolution, args.fps),
+        vision_model=str(args.vision_model.resolve()) if args.vision_model else "",
+        keep_source_audio=args.keep_source_audio,
+    )
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="ai-studio", description=__doc__)
     root.add_argument("--verbose", action="store_true", help="Enable diagnostic logging.")
     commands = root.add_subparsers(dest="command")
-    commands.add_parser("desktop", help="Launch the desktop editor.")
-    commands.add_parser("doctor", help="Check FFmpeg and test NVIDIA H.264 encoding.")
-    plan = commands.add_parser("generate", help="Analyze media and save an editable project.")
-    plan.add_argument("media", type=Path, nargs="+")
-    plan.add_argument("--project", type=Path, required=True)
-    plan.add_argument("--music", type=Path)
-    plan.add_argument("--preset", choices=PRESETS, default="Custom")
-    plan.add_argument("--prompt", default="")
-    plan.add_argument("--duration", type=float, default=30.0)
-    plan.add_argument("--ratio", choices=RATIOS, default="16:9")
-    plan.add_argument("--resolution", type=int, choices=RESOLUTIONS, default=1080)
-    plan.add_argument("--fps", type=int, choices=FRAME_RATES, default=30)
-    plan.add_argument("--quality", choices=QUALITIES, default="High")
-    plan.add_argument("--encoder", choices=ENCODERS, default="Auto")
-    plan.add_argument("--vision-model", type=Path)
-    plan.add_argument("--subtitle-model", type=Path)
-    plan.add_argument("--lut", type=Path)
-    plan.add_argument("--quiet", action="store_true")
-    export = commands.add_parser("render", help="Render a saved project to MP4.")
-    export.add_argument("project", type=Path)
-    export.add_argument("output", type=Path)
-    export.add_argument("--preview", action="store_true")
-    export.add_argument("--quiet", action="store_true")
+    commands.add_parser("desktop", help="Launch AI Studio for Resolve Free.")
+    commands.add_parser("doctor", help="Check FFmpeg and FFprobe.")
+    resolve = commands.add_parser("resolve", help="Plan a reel and write an editable Resolve timeline.")
+    resolve.add_argument("media", type=Path, nargs="+", help="Source media paths or folders.")
+    resolve.add_argument("--music", type=Path)
+    resolve.add_argument("--preset", choices=PRESETS, default="Cinematic")
+    resolve.add_argument("--prompt", default="")
+    resolve.add_argument("--duration", type=float, default=30.0)
+    resolve.add_argument("--ratio", choices=RATIOS, default="9:16")
+    resolve.add_argument("--resolution", type=int, choices=RESOLUTIONS, default=1080)
+    resolve.add_argument("--fps", type=int, choices=FRAME_RATES, default=30)
+    resolve.add_argument("--vision-model", type=Path)
+    resolve.add_argument("--output", type=Path, required=True, help="Destination .fcpxml timeline.")
+    resolve.add_argument("--project", type=Path, help="Optionally save the AI Studio source list and plan.")
+    resolve.add_argument("--keep-source-audio", action="store_true")
+    resolve.add_argument("--quiet", action="store_true")
+    interchange = commands.add_parser("export-resolve", help="Export the cuts from a saved AI Studio plan.")
+    interchange.add_argument("project", type=Path)
+    interchange.add_argument("output", type=Path)
+    interchange.add_argument("--keep-source-audio", action=argparse.BooleanOptionalAction, default=None)
+    interchange.add_argument("--quiet", action="store_true")
     return root
 
 
@@ -66,40 +88,25 @@ def main(argv: list[str] | None = None) -> int:
             return desktop_main()
         tools = MediaTools()
         if args.command == "doctor":
+            tools.check_media_tools()
             print(f"FFmpeg:  {tools.ffmpeg}\nFFprobe: {tools.ffprobe}")
-            tools.require_export_build()
-            print("Required export encoders and filters: available")
-            print("NVIDIA H.264 encoding:", "available" if tools.nvenc_available() else "unavailable · CPU fallback")
             return 0
-        if args.command == "generate":
-            assets = {}
-            music = str(args.music.resolve()) if args.music else ""
-            for path in args.media:
-                try:
-                    asset = tools.probe(path)
-                    assets[asset.path] = asset
-                    if asset.kind == "audio" and not music:
-                        music = asset.path
-                except StudioError as exc:
-                    print(f"Skipped {path.name}: {exc}", file=sys.stderr)
-            project = generate(Project(
-                name=args.project.name.removesuffix(".studio.json"), assets=list(assets.values()),
-                music=music, prompt=args.prompt, preset=args.preset, target=args.duration,
-                export=Export(args.ratio, args.resolution, args.fps, args.quality, args.encoder),
-                vision_model=str(args.vision_model.resolve()) if args.vision_model else "",
-                subtitle_model=str(args.subtitle_model.resolve()) if args.subtitle_model else "",
-                lut=str(args.lut.resolve()) if args.lut else "",
-            ), tools, _progress(args.quiet))
-            save_project(project, args.project)
-            for note in project.notes:
-                print(note, file=sys.stderr)
-            print(args.project)
-            return 0
-        result = render(load_project(args.project), args.output, tools, preview=args.preview,
-                        progress=_progress(args.quiet))
-        print(f"{result.path} ({result.duration:.2f}s · {result.encoder})")
+        report = _progress(args.quiet)
+        if args.command == "resolve":
+            project, result = prepare_resolve(_new_project(args, tools), args.output, tools, progress=report)
+            if args.project:
+                save_project(project, args.project)
+        else:
+            project = load_project(args.project)
+            result = export_resolve(project, args.output, tools, keep_source_audio=args.keep_source_audio,
+                                    progress=report)
+        for note in [*project.notes, *result.notes]:
+            print(note, file=sys.stderr)
+        print(f"{result.path} ({result.frames / result.fps:.3f}s · {result.shots} shots)")
+        if result.soundtrack:
+            print(f"Soundtrack: {result.soundtrack}")
         return 0
-    except StudioError as exc:
+    except (StudioError, OSError) as exc:
         print(f"AI Studio: {exc}", file=sys.stderr)
         return 1
     except ModuleNotFoundError as exc:

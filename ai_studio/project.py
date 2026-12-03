@@ -12,11 +12,6 @@ from pathlib import Path
 RATIOS = ("16:9", "9:16", "1:1", "4:5")
 RESOLUTIONS = (720, 1080, 2160)
 FRAME_RATES = (24, 25, 30, 48, 50, 60)
-QUALITIES = ("Standard", "High", "Master")
-ENCODERS = ("Auto", "CPU", "NVIDIA")
-TRANSITIONS = ("cut", "fade", "fadeblack", "fadewhite", "smoothleft", "hblur", "circleopen", "zoomin")
-GRADES = ("neutral", "warm", "cool", "vivid", "muted", "luxury", "pastel", "anime")
-FRAMING = ("Subject fill", "Fit with bars")
 PROJECT_SUFFIX = ".studio.json"
 
 
@@ -39,6 +34,10 @@ class Asset:
     video_index: int = -1
     audio_index: int = -1
     hdr: bool = False
+    frame_rate: str = ""
+    timecode: str = ""
+    audio_channels: int = 0
+    audio_rate: int = 0
 
     def __post_init__(self) -> None:
         if not isinstance(self.path, str) or not self.path or self.kind not in ("image", "video", "audio"):
@@ -60,17 +59,15 @@ class Asset:
 
 @dataclass
 class Export:
-    ratio: str = "16:9"
+    ratio: str = "9:16"
     resolution: int = 1080
     fps: int = 30
-    quality: str = "High"
-    encoder: str = "Auto"
 
     def dimensions(self) -> tuple[int, int]:
         if self.ratio not in RATIOS or self.resolution not in RESOLUTIONS:
             raise StudioError("Choose a supported aspect ratio and resolution.")
-        if self.fps not in FRAME_RATES or self.quality not in QUALITIES or self.encoder not in ENCODERS:
-            raise StudioError("Choose a supported frame rate, quality and encoder.")
+        if self.fps not in FRAME_RATES:
+            raise StudioError("Choose a supported frame rate.")
         a, b = map(int, self.ratio.split(":"))
         unit = self.resolution / min(a, b)
         return round(a * unit / 2) * 2, round(b * unit / 2) * 2
@@ -82,21 +79,10 @@ class Clip:
     start: float
     duration: float
     speed: float = 1.0
-    grade: str = "neutral"
     transition: str = "cut"
     overlap: float = 0.0
-    focus_start: tuple[float, float] = (0.5, 0.5)
-    focus_end: tuple[float, float] = (0.5, 0.5)
-    zoom: float = 0.0
     ramp: bool = False
-    stabilize: bool = False
     reason: str = ""
-
-    @property
-    def rates(self) -> tuple[float, ...]:
-        if self.ramp:
-            return (self.speed * 0.8, self.speed, self.speed * 1.2)
-        return (self.speed,)
 
 
 @dataclass(frozen=True)
@@ -119,13 +105,8 @@ class Project:
     clips: list[Clip] = field(default_factory=list)
     export: Export = field(default_factory=Export)
     title: str = ""
-    framing: str = "Subject fill"
     music_volume: float = 0.32
-    source_volume: float = 0.85
-    duck_music: bool = True
-    normalize: bool = True
-    lut: str = ""
-    subtitle_model: str = ""
+    keep_source_audio: bool = False
     vision_model: str = ""
     notes: list[str] = field(default_factory=list)
 
@@ -133,11 +114,8 @@ class Project:
         self.export.dimensions()
         if not math.isfinite(self.target) or not 1 <= self.target <= 600:
             raise StudioError("Choose a duration between 1 and 600 seconds.")
-        if self.framing not in FRAMING:
-            raise StudioError("Choose a supported framing mode.")
-        for volume in (self.music_volume, self.source_volume):
-            if not math.isfinite(volume) or not 0 <= volume <= 2:
-                raise StudioError("Volume must be between 0 and 200%.")
+        if not math.isfinite(self.music_volume) or not 0 <= self.music_volume <= 2:
+            raise StudioError("Music volume must be between 0 and 200%.")
         if len(self.title) > 120:
             raise StudioError("Titles can contain up to 120 characters.")
 
@@ -153,17 +131,12 @@ class Project:
             asset = assets.get(clip.asset)
             if asset is None or asset.kind not in ("video", "image"):
                 raise StudioError(f"Shot {index} references missing visual media.")
-            if not all(map(math.isfinite, (clip.start, clip.duration, clip.speed, clip.overlap, clip.zoom))):
+            if not all(map(math.isfinite, (clip.start, clip.duration, clip.speed, clip.overlap))):
                 raise StudioError(f"Shot {index} contains an invalid time or speed.")
             if clip.start < 0 or not 0.12 <= clip.duration <= 60 or not 0.5 <= clip.speed <= 2:
                 raise StudioError(f"Shot {index} needs a positive duration and a speed between 0.5× and 2×.")
-            if clip.grade not in GRADES or clip.transition not in TRANSITIONS:
-                raise StudioError(f"Shot {index} uses an unsupported grade or transition.")
-            if not 0 <= clip.zoom <= 0.35 or not 0 <= clip.overlap <= 1.5:
-                raise StudioError(f"Shot {index} exceeds the zoom or overlap range.")
-            for focus in (clip.focus_start, clip.focus_end):
-                if len(focus) != 2 or any(not math.isfinite(x) or not 0 <= x <= 1 for x in focus):
-                    raise StudioError(f"Shot {index} has invalid framing coordinates.")
+            if not 0 <= clip.overlap <= 1.5:
+                raise StudioError(f"Shot {index} exceeds the overlap range.")
             frames = max(1, round(clip.duration * fps))
             if asset.kind == "video" and clip.start + clip.duration * clip.speed > asset.duration + 0.035:
                 raise StudioError(f"Shot {index} extends beyond {asset.name}.")
@@ -181,8 +154,20 @@ class Project:
 def from_dict(data: dict) -> Project:
     payload = dict(data)
     payload["assets"] = [Asset(**item) for item in payload.get("assets", [])]
-    payload["clips"] = [Clip(**item) for item in payload.get("clips", [])]
-    payload["export"] = Export(**payload.get("export", {}))
+    # Resolve plans can reuse media and cuts from earlier AI Studio projects.
+    for key in ("framing", "source_volume", "duck_music", "normalize", "lut", "subtitle_model"):
+        payload.pop(key, None)
+    clips = []
+    for item in payload.get("clips", []):
+        shot = dict(item)
+        for key in ("grade", "focus_start", "focus_end", "zoom", "stabilize"):
+            shot.pop(key, None)
+        clips.append(Clip(**shot))
+    payload["clips"] = clips
+    dimensions = dict(payload.get("export", {}))
+    for key in ("quality", "encoder"):
+        dimensions.pop(key, None)
+    payload["export"] = Export(**dimensions)
     project = Project(**payload)
     project.placements()
     return project
@@ -209,10 +194,24 @@ def ensure_separate(path: Path, protected: list[str]) -> None:
             raise StudioError("The destination refers to a source file. Choose a different destination.")
 
 
+def publish_new(temp: Path, destination: Path) -> None:
+    try:
+        # Claim the user-selected path exclusively. A competing export cannot replace it.
+        with destination.open("xb"):
+            pass
+    except FileExistsError as exc:
+        raise StudioError("An export already exists at that path.") from exc
+    try:
+        os.replace(temp, destination)
+    except OSError:
+        destination.unlink(missing_ok=True)
+        raise
+
+
 def save_project(project: Project, path: Path) -> None:
     if not path.name.lower().endswith(PROJECT_SUFFIX):
         raise StudioError(f"Project filenames must end with {PROJECT_SUFFIX}.")
-    ensure_separate(path, [asset.path for asset in project.assets] + [project.music, project.lut])
+    ensure_separate(path, [asset.path for asset in project.assets] + [project.music])
     project.placements()
     temp = None
     try:

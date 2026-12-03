@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- Reoriented AI Studio around DaVinci Resolve Free. Removed the standalone MP4 renderer, timeline editor and their dependencies.
+- Added a local input-to-FCPXML workflow with editable cuts and a separate synced WAV soundtrack.
+- Reused scene analysis, lightweight optional semantic labels and music onset detection. Added target-duration planning and a cinematic pacing arc.
+- Added CLI and desktop export entry points, legacy cut import, Windows Resolve guidance and automated checks for the 30-second milestone.
+
 ## 0.1.0
 
 - Added local media import, proxy-frame shot analysis, scene and duplicate detection, face-aware framing, and creative planning with twelve presets.

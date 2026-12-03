@@ -53,7 +53,6 @@ class MediaTools:
         if not self.ffmpeg or not self.ffprobe:
             raise StudioError("FFmpeg and FFprobe are required on PATH. On Windows, run Setup-Windows.cmd.")
         self.flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        self._nvenc: bool | None = None
 
     def command(self, *args: str) -> list[str]:
         return [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", *args]
@@ -170,6 +169,8 @@ class MediaTools:
                       and not s.get("disposition", {}).get("attached_pic")), None)
         audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
         audio_index = audio["index"] if audio else -1
+        audio_channels = int(audio.get("channels") or 0) if audio else 0
+        audio_rate = int(audio.get("sample_rate") or 0) if audio else 0
         if video and suffix not in AUDIO:
             width, height = video.get("width", 0), video.get("height", 0)
             sar = video.get("sample_aspect_ratio", "1:1").replace(":", "/")
@@ -181,10 +182,16 @@ class MediaTools:
                              if "rotation" in s), 0)
             if abs(rotation) % 180 == 90:
                 width, height = height, width
-            try:
-                fps = float(Fraction(video.get("avg_frame_rate", "0/1")))
-            except (ValueError, ZeroDivisionError):
-                fps = 0
+            frame_rate = Fraction(0)
+            for key in ("avg_frame_rate", "r_frame_rate"):
+                try:
+                    frame_rate = Fraction(video.get(key, "0/1"))
+                except (TypeError, ValueError, ZeroDivisionError):
+                    continue
+                if frame_rate > 0:
+                    break
+            timecode = next((v for tags in (video.get("tags", {}), container.get("tags", {}))
+                             for k, v in tags.items() if k.lower() == "timecode"), "")
             if width <= 0 or height <= 0:
                 raise StudioError(f"No decodable picture in {filename.name}.")
             kind = "image" if suffix in IMAGES else "video"
@@ -193,10 +200,12 @@ class MediaTools:
                 raise StudioError(f"Video is too short or has no readable duration: {filename.name}.")
             hdr = video.get("color_transfer") in ("smpte2084", "arib-std-b67")
             return Asset(str(filename), kind, duration if kind == "video" else 0,
-                         width, height, fps, video["index"], audio_index, hdr)
+                         width, height, float(frame_rate), video["index"], audio_index, hdr,
+                         str(frame_rate), timecode, audio_channels, audio_rate)
         if audio:
             return Asset(str(filename), "audio", _positive(audio.get("duration"),
-                         _positive(container.get("duration"))), audio_index=audio_index)
+                         _positive(container.get("duration"))), audio_index=audio_index,
+                         audio_channels=audio_channels, audio_rate=audio_rate)
         raise StudioError(f"No usable media stream in {filename.name}.")
 
     def thumbnail(self, asset: Asset, cancel: Event | None = None) -> bytes:
@@ -207,30 +216,6 @@ class MediaTools:
                             "-frames:v", "1", "-threads", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"),
                             timeout=15, cancel=cancel)
 
-    def require_export_build(self) -> None:
-        encoders = self.capture(self.command("-encoders"), timeout=15).decode(errors="replace")
-        filters = self.capture(self.command("-filters"), timeout=15).decode(errors="replace")
-
-        def names(listing: str) -> set[str]:
-            entries = (line.split() for line in listing.splitlines())
-            return {parts[1] for parts in entries if len(parts) > 2}
-
-        missing = ({"libx264", "aac", "mov_text"} - names(encoders)) | (
-            {"crop", "deshake", "drawtext", "loudnorm", "lut3d", "scale",
-             "sidechaincompress", "xfade", "zoompan"} - names(filters)
-        )
-        if missing:
-            raise StudioError("Install a full FFmpeg build. Missing: " + ", ".join(sorted(missing)))
-
-    def nvenc_available(self, cancel: Event | None = None) -> bool:
-        if self._nvenc is None:
-            try:
-                self.capture(self.command("-f", "lavfi", "-i", "color=size=128x128:r=24",
-                                          "-frames:v", "2", "-c:v", "h264_nvenc", "-f", "null", "-"),
-                             timeout=10, cancel=cancel)
-                self._nvenc = True
-            except Cancelled:
-                raise
-            except StudioError:
-                self._nvenc = False
-        return self._nvenc
+    def check_media_tools(self) -> None:
+        for executable in (self.ffmpeg, self.ffprobe):
+            self.capture([executable, "-version"], timeout=15)

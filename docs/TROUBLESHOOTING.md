@@ -1,19 +1,15 @@
 # Troubleshooting
 
-| Symptom | What to check |
+| Symptom | What to try |
 | --- | --- |
-| Setup cannot find Python | Use 64-bit Python 3.11 or 3.12. Check `py -3.11 --version` from PowerShell if using the Python Launcher. |
-| FFmpeg or FFprobe missing | Install a full FFmpeg build, add its `bin` folder to user PATH, and open a fresh terminal. Windows users can install `Gyan.FFmpeg` via WinGet. |
-| Encoder or filter missing | Run `python -m ai_studio doctor` from the project environment. It verifies required encoders and effects. |
-| NVIDIA encoding unavailable | AI Studio tests an actual H.264 encode. Confirm a current NVIDIA driver and an FFmpeg build with `h264_nvenc`. CPU remains available under **Export → Encoder**. |
-| Video imports but original playback fails | FFmpeg and the Qt player have different codec support. Try an edited preview or convert the source to H.264/AAC in an MP4 container. |
-| A source was skipped | Read the notes in **Direction**. Verify the file opens in a video player and has a valid duration. Restore missing files at their original paths. |
-| The edit is shorter than requested | Add more usable footage or choose a shorter duration. Edit shot lengths and add shots manually when you want a specific cut. |
-| A transition feels too short | Incoming overlaps are limited to one-third of either neighboring shot. Lengthen those shots or select a different cut. |
-| The edited preview is stale | Click **Render preview** after changing the timeline, grading, framing, or mix. |
-| Export says the destination exists | Choose a new MP4 filename. AI Studio protects existing outputs and source files. |
-| Export is slow or runs out of disk | Try 1080p or 720p first, lower the frame rate, and export to a drive with room for working sections. |
-| Local model fails to load | Install the relevant optional dependency, select the complete checkpoint directory, and verify its model format. Clear the setting to continue with the regular editing pipeline. |
-| Subtitle track unavailable | Enable the local subtitle model and export with a source that contains speech. If available, select the subtitle track in your player. Previews omit subtitles. |
+| Setup cannot find Python | Install 64-bit Python 3.11 or 3.12 and reopen the terminal. |
+| Setup or launch fails | Open the clone containing its own `.venv`. Run `.\Setup-Windows.cmd`, then `.\Start-AI-Studio.cmd`. |
+| FFmpeg or FFprobe is missing | Run setup to install FFmpeg. For a manual install, put its `bin` folder on PATH and open a new shell. |
+| The editor says there is too little footage | Add distinct shots or request a shorter reel. Long recordings use sampled windows. Highly repetitive footage can be omitted. |
+| An FCPXML file or WAV with the same name exists | Save the timeline under a new name. An export reserves both filenames when it includes music. |
+| Resolve shows Media Offline | Check that originals and the generated WAV are where they were saved. Relink the files or regenerate the XML. Try a compatible SDR H.264 or DNxHR file when the original codec is the issue. |
+| Wrong orientation or resolution | Use a new Resolve project with the matching frame rate and timeline size. Use Resolve's scaling controls for horizontal sources in a vertical frame. |
+| An old plan has speed ramps or retiming | Use **Generate Resolve timeline** to regenerate its cuts from the original media. |
+| Local vision model fails to load | Confirm the model folder and install the vision extra. Clear the field to use regular scene analysis. |
 
-For CLI diagnostics, run `python -m ai_studio --verbose doctor`. To launch the desktop from a console on Windows, use `.venv\Scripts\python.exe -m ai_studio desktop`. The desktop keeps a rotating `studio.log` and a recovery draft in Qt’s local application-data directory. Use **Project → Recover draft** to reopen the latest unsaved edit.
+Run `.\.venv\Scripts\python.exe -m ai_studio doctor` to check the local media tools. The desktop keeps a rotating `studio.log` and recovery draft in Qt's application-data folder. See the [Resolve validation guide](RESOLVE.md) for the playback checks.

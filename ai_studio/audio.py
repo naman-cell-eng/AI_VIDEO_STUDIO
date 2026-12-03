@@ -11,6 +11,7 @@ from .media import MediaTools, number
 from .project import Asset
 
 RATE = 16000
+SOUNDTRACK_RATE = 48000
 WINDOW = 512
 HOP = 160
 

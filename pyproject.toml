@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-ai-video-studio"
-version = "0.1.0"
-description = "A Windows-first, offline automatic video editor"
+version = "0.2.0"
+description = "Local automated rough cuts for DaVinci Resolve Free"
 readme = "README.md"
 requires-python = ">=3.11"
 dynamic = ["dependencies"]
@@ -15,8 +15,7 @@ ai-studio = "ai_studio.cli:main"
 ai-studio-desktop = "ai_studio.desktop:main"
 
 [project.optional-dependencies]
-desktop = ["PySide6-Addons>=6.8,<7"]
-subtitles = ["faster-whisper>=1.1,<2"]
+desktop = ["PySide6-Essentials>=6.8,<7"]
 vision = ["transformers>=4.49,<5", "torch>=2.6,<3"]
 
 [tool.setuptools.packages.find]

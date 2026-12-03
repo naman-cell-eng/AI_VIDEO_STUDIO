@@ -1,30 +1,25 @@
 import os
 import time
-from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import pytest
 from PIL import Image
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-pytest.importorskip("PySide6.QtMultimedia")
-from PySide6.QtCore import QPoint, QPointF, QSettings, Qt, QUrl
+pytest.importorskip("PySide6.QtWidgets")
+from PySide6.QtCore import QMimeData, QPointF, QSettings, Qt, QUrl
 from PySide6.QtGui import QDropEvent
-from PySide6.QtCore import QMimeData
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFileDialog
 
 from ai_studio.desktop import StudioWindow
 from ai_studio.media import MediaTools
 from ai_studio.project import StudioError, load_project
-from ai_studio.theme import STYLE
 
 
 @pytest.fixture(scope="module")
 def app():
-    application = QApplication.instance() or QApplication([])
-    application.setStyle("Fusion")
-    application.setStyleSheet(STYLE)
-    return application
+    return QApplication.instance() or QApplication([])
 
 
 def wait_for(app, predicate, timeout=45):
@@ -37,12 +32,7 @@ def wait_for(app, predicate, timeout=45):
     pytest.fail("Timed out waiting for the desktop workflow.")
 
 
-def click(button):
-    assert button.isEnabled()
-    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-
-
-def test_desktop_import_generate_preview_edit_save_export(app, tmp_path):
+def test_desktop_import_generate_and_save_resolve_plan(app, tmp_path, monkeypatch):
     try:
         tools = MediaTools()
     except StudioError:
@@ -51,56 +41,42 @@ def test_desktop_import_generate_preview_edit_save_export(app, tmp_path):
     second = tmp_path / "Portrait.png"
     Image.new("RGB", (400, 240), (230, 126, 51)).save(first)
     Image.new("RGB", (200, 320), (45, 110, 172)).save(second)
+    music = tmp_path / "music.wav"
+    tools.capture(tools.command("-f", "lavfi", "-i", "sine=f=180:d=2", str(music)))
     prefs = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     window = StudioWindow(tools, tmp_path, prefs)
     errors = []
     window._report_error = lambda error: errors.append(str(error))
+    output = tmp_path / "Golden-hour.fcpxml"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(output), ""))
     window.show()
     try:
         mime = QMimeData()
-        mime.setUrls([QUrl.fromLocalFile(str(first)), QUrl.fromLocalFile(str(second))])
+        mime.setUrls([QUrl.fromLocalFile(str(path)) for path in (first, second, music)])
         event = QDropEvent(QPointF(100, 100), Qt.DropAction.CopyAction, mime,
                            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
         window.dropEvent(event)
         wait_for(app, lambda: window._job is None)
-        assert window.library.count() == 2
+        assert window.library.count() == 3
         assert all(not window.library.item(i).icon().isNull() for i in range(2))
-        window.library.setCurrentRow(0)
-        assert window.source_mode.isChecked() and window.screen.currentWidget() == window.image
+        assert window.project.music == str(music.resolve())
 
-        window.prompt.setPlainText('3 seconds, a warm slow-paced adventure. Title "Golden hour"')
+        window.prompt.setPlainText('4 seconds, a slow-paced adventure in 4:5. Title "Golden hour"')
         window.resolution.setCurrentIndex(window.resolution.findData(720))
-        window.encoder.setCurrentIndex(window.encoder.findData("CPU"))
-        window.ratio.setCurrentIndex(window.ratio.findData("4:5"))
-        click(window.generate_button)
-        wait_for(app, lambda: window._job is None and (bool(window.preview_path) or bool(errors)))
+        assert window.resolve_button.isEnabled()
+        QTest.mouseClick(window.resolve_button, Qt.MouseButton.LeftButton)
+        wait_for(app, lambda: window._job is None)
         assert not errors
-        assert window.preview_path.is_file()
-        assert window.edit_mode.isChecked()
-        wait_for(app, lambda: window.player.duration() > 0)
-        assert window.timeline.seconds == pytest.approx(3.0)
+        assert (tmp_path / "Golden-hour-music.wav").is_file()
+        xml = ET.parse(output)
+        assert xml.find(".//sequence").get("duration") == "4s"
+        assert xml.find("./resources/format[@id='r1']").get("height") == "900"
+        assert "4.00s" in window.message.text() and "File → Import → Timeline" in window.message.text()
+
         saved = tmp_path / "Golden-hour.studio.json"
         assert window.save_to(saved)
         assert load_project(saved).title == "Golden hour"
-
-        # Select a shot from the visible strip and change its grade.
-        QTest.mouseClick(window.timeline, Qt.MouseButton.LeftButton, pos=QPoint(35, 58))
-        assert window.selected == 0 and window.tabs.currentIndex() == 1
-        window.grade.setCurrentIndex(window.grade.findData("cool"))
-        window.apply_clip()
-        assert window.project.clips[0].grade == "cool"
-        assert window.preview_path is None
-
-        output = tmp_path / "Golden-hour.mp4"
-        window.export_to(output)
-        wait_for(app, lambda: window._job is None)
-        assert not errors
-        assert output.is_file()
-        rendered = tools.probe(Path(output))
-        assert (rendered.width, rendered.height) == (720, 900)
-        assert rendered.duration == pytest.approx(3.0, abs=.05)
-        assert window.save_to(saved)
-        assert load_project(saved).clips[0].grade == "cool"
+        assert load_project(saved).clips
     finally:
         window.close()
         wait_for(app, lambda: not window.isVisible())

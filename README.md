@@ -1,53 +1,36 @@
-# AI Studio
+# AI Studio for DaVinci Resolve
 
-AI Studio turns raw videos, still images, and optional music into a local, editable video project. Your footage stays on your machine throughout editing. The default workflow requires no API key, model download, or subscription.
+AI Studio analyzes local videos, images and music, then builds an editable rough cut for **DaVinci Resolve Free**. Import the generated timeline into Resolve to review the cut, finish it and render it. Planning runs locally on the CPU.
 
-## Start on Windows 11
+## Windows 11 quick start
 
-1. Install [64-bit Python 3.11 or 3.12](https://www.python.org/downloads/).
-2. Clone this repository or download and extract its ZIP.
-3. Double-click **Setup-Windows.cmd** once. It creates a project environment, installs Python packages, and uses WinGet to install FFmpeg if needed.
-4. Double-click **Start-AI-Studio.cmd**.
+1. Install [64-bit Python 3.11 or 3.12](https://www.python.org/downloads/) and [DaVinci Resolve Free](https://www.blackmagicdesign.com/products/davinciresolve).
+2. Clone this repository or download and extract its ZIP. Run **Setup-Windows.cmd** to set up Python dependencies and install FFmpeg if needed.
+3. Open **Start-AI-Studio.cmd**. Drag in videos or stills and choose a soundtrack.
+4. Choose **Cinematic** or write a prompt such as *“30-second cinematic reel, vertical 9:16, beat-synced cuts, title ‘Between Classes’.”* Click **Generate Resolve timeline** and save a `.fcpxml` file.
+5. Open a new project in Resolve. Choose **File → Import → Timeline**, select the `.fcpxml`, and allow source media to import if prompted. Review the timeline on the **Edit** page and render it from **Deliver**.
 
-Setup needs internet access to install dependencies. Editing and export run offline afterward. A full FFmpeg build with FFprobe and libx264 is required. AI Studio tests whether it can actually encode with NVENC before using it. It can finish on the CPU when that check or an NVIDIA encode fails.
+For a 30-second reel, start with at least 40 seconds of distinct, usable footage and a soundtrack with a clear beat. AI Studio reports insufficient footage rather than repeating the same shots to fill time. Keep the generated `-music.wav` and source media at their original paths so the timeline can link to them.
 
-## Edit a video
+## What AI Studio automates
 
-1. Drop videos or pictures in **Media**. Choose a soundtrack if you have one.
-2. Pick an editing style, or choose **Custom** and describe the edit. For example, enter *“30-second cinematic travel reel, warm grading, dramatic transitions, smooth slow motion, music-synchronised cuts, 9:16.”*
-3. Click **Generate edit**. Check the finished preview or switch to **Original** to inspect a source shot.
-4. Drag shots to reorder them. Use **Shot** to adjust in-point, duration, speed, transition, grade, zoom, or stabilization. Render a fresh preview after editing.
-5. Save the editable `.studio.json` project and choose **Export MP4**.
-
-If the footage cannot fill the requested duration without excessive repetition, AI Studio reports the achievable duration. Project files refer to the originals by path, so keep the originals in place when reopening an edit.
-
-## Features
-
-| Area | Included in v0.1 |
+| Step | What it does |
 | --- | --- |
-| Analysis | Sampled scene cuts, sharpness, exposure, motion, frontal-face detection, near-duplicate suppression, and shot ranking |
-| Direction | Twelve presets with different pacing, grades, transitions, and shot-selection logic. The prompt handles common style, timing, grading, retiming, title, stabilization, and aspect-ratio instructions. |
-| Effects | Trimming, hard cuts, overlapping transitions, three-stage speed changes, slow motion, animated stills, focus-guided cropping, stabilization, opening titles, and `.cube` LUTs |
-| Audio | Transient-based beat alignment, source/music mix, music ducking, final-mix loudness normalization, and peak limiting for short or quiet edits |
-| Export | H.264 MP4, AAC audio, 16:9 / 9:16 / 1:1 / 4:5, 720p / 1080p / 2160p short edge, 24 / 25 / 30 / 48 / 50 / 60 fps, and three quality levels |
-| Desktop | Drag-and-drop, thumbnails, original/edited playback toggle, timeline scrubbing, project history, recovery draft, and cancellable background jobs |
+| Footage analysis | Samples low-resolution frames to find scene cuts, motion peaks, sharp and well-exposed shots, frontal faces, and duplicates |
+| Creative direction | Supports **Cinematic**, **Travel**, **Aesthetic**, **High Energy** and **Custom**. The rule-based prompt handles duration, pacing, aspect ratio, beat alignment and timeline title. Optional local CLIP helps match subjects. |
+| Sequencing | Ranks and trims source moments, varies pacing across the edit, and aligns eligible cuts with detected music onsets |
+| Resolve handoff | Exports a frame-aligned FCPXML timeline with the source clips, stills and a separate 48 kHz PCM soundtrack. The soundtrack is trimmed or looped to fit. |
 
-**Optional local models.** CLIP labels a bounded set of candidate frames so relevant subjects can influence shot selection. Faster-Whisper can create an optional MP4 subtitle track from the edited source audio. Both integrations use existing model directories and run on CPU. See [model setup and licenses](docs/THIRD_PARTY.md).
+The default export is **30 seconds at 30 fps in 1080 × 1920**. The first interchange supports straight cuts. Apply grading, effects, reframing, titles and retiming in Resolve. Resolving a prompt into a cut is automatic. Opening the file and starting the Resolve Free render are manual steps.
 
-**Current limits.** Prompt interpretation is rule-based. Reframing follows a smoothed focus estimate within a shot, and slow motion does not synthesize frames. Output is SDR, with no HDR tone mapping. Native Resolve interchange, multi-track editing, and optical-flow retiming are future work.
+## Command line
 
-## Command line and testing
-
-From the project environment:
+From the repository root in PowerShell:
 
 ```powershell
-python -m ai_studio doctor
-python -m ai_studio generate clip1.mp4 clip2.mov photo.jpg --music song.wav --project travel.studio.json --prompt "18 seconds, warm cinematic travel reel, vertical"
-python -m ai_studio render travel.studio.json travel.mp4
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
+.\.venv\Scripts\python.exe -m ai_studio resolve ".\Footage" --music ".\Music\beat.wav" --output ".\Campus.fcpxml" --project ".\Campus.studio.json" --prompt "30-second cinematic reel, vertical, beat synced"
 ```
 
-For a manual install on another platform, provide FFmpeg and FFprobe on PATH, install [requirements.txt](requirements.txt) in a virtual environment, and run `python -m ai_studio desktop`.
+`resolve` accepts individual media files or folders. Use `--preset Travel`, `--preset Aesthetic` or `--preset "High Energy"` to change the default direction. Use `export-resolve INPUT.studio.json OUTPUT.fcpxml` to re-export a saved plan.
 
-See [architecture](docs/ARCHITECTURE.md), [troubleshooting](docs/TROUBLESHOOTING.md), [roadmap](docs/ROADMAP.md), and [changelog](CHANGELOG.md).
+See the [Resolve import and validation guide](docs/RESOLVE.md), [roadmap](docs/ROADMAP.md), [architecture](docs/ARCHITECTURE.md), [troubleshooting](docs/TROUBLESHOOTING.md), and [optional model setup](docs/THIRD_PARTY.md).

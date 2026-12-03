@@ -1,11 +1,8 @@
 # Development roadmap
 
-1. Build reproducible project files, media validation and original-resolution FFmpeg rendering with software encoding.
-2. Analyze downscaled frames for cuts, quality, motion, repetition and framing. Use the results to select and sequence shots.
-3. Analyze music and add beat-aware cuts, transitions, motion effects, grades and a source/music mix.
-4. Turn common editing instructions into a structured brief. Add optional local semantic and speech models through separate adapters.
-5. Provide a Windows-first desktop workflow with preview, a timeline editor and project history.
-6. Add NVENC fallback, Windows setup, a launcher and automated checks. Validate performance on an RTX 3050 laptop and refine usability with real footage.
-7. Improve semantic storytelling and subject tracking. Evaluate optical-flow retiming, HDR management and OpenTimelineIO or Resolve interchange.
+1. **Validate the Resolve Free handoff.** Generate a 30-second cinematic reel with mixed footage and music. Check duration, media linkage, playback, source-audio handling and rendering in Resolve Free on Windows. The automated generation, XML schema validation and soundtrack checks are in place.
+2. **Harden media compatibility.** Test Windows phone and camera codecs, vertical framing, camera timecode, variable frame rates and longer source videos. Add optional compatible media conversion when actual Resolve tests establish the needs.
+3. **Improve the cut.** Use real reels to tune opening hooks, shot variety, music downbeats, pacing and closing shots. Test lightweight semantic matching on the RTX 3050 laptop.
+4. **Expand Resolve interchange only after import is stable.** Evaluate which finishing hints transfer through FCPXML on the target Resolve version, starting with scale and source audio. Keep advanced finishing in Resolve when interchange is unreliable.
 
-See the README for the shipped feature set and the changelog for verified release scope.
+The project focuses on automated Resolve timelines. The creative director and the edit plan stay independent so the analysis and planning can be reused.

@@ -1,10 +1,10 @@
-"""Optional model adapters. Both accept existing local model directories."""
+"""Optional local semantic scene labels."""
 
 from pathlib import Path
 from threading import Event
 
 from .media import check_cancel
-from .project import Cancelled, StudioError
+from .project import StudioError
 
 VISUAL_LABELS = (
     "landscape", "city", "architecture", "portrait", "people", "product", "food",
@@ -44,35 +44,3 @@ class LocalVision:
                 top = self.model(**batch).logits_per_image.topk(3, dim=1).indices.tolist()
             labels.extend(tuple(VISUAL_LABELS[item] for item in row) for row in top)
         return labels
-
-
-def _stamp(seconds: float) -> str:
-    millis = max(0, round(seconds * 1000))
-    hours, millis = divmod(millis, 3600000)
-    minutes, millis = divmod(millis, 60000)
-    seconds_int, millis = divmod(millis, 1000)
-    return f"{hours:02}:{minutes:02}:{seconds_int:02},{millis:03}"
-
-
-def transcribe(model_path: str, waveform: Path, destination: Path, cancel: Event | None) -> bool:
-    model = model_directory(model_path, "Automatic subtitles")
-    try:
-        from faster_whisper import WhisperModel
-
-        check_cancel(cancel)
-        whisper = WhisperModel(str(model), device="cpu", compute_type="int8", cpu_threads=4,
-                               local_files_only=True)
-        segments, _ = whisper.transcribe(str(waveform), beam_size=3, vad_filter=True)
-        count = 0
-        with destination.open("w", encoding="utf-8") as handle:
-            for segment in segments:
-                check_cancel(cancel)
-                caption = " ".join(segment.text.split())
-                if caption and segment.end > segment.start:
-                    count += 1
-                    handle.write(f"{count}\n{_stamp(segment.start)} --> {_stamp(segment.end)}\n{caption}\n\n")
-        return bool(count)
-    except Cancelled:
-        raise
-    except Exception as exc:
-        raise StudioError(f"Local subtitle transcription failed: {exc}") from exc

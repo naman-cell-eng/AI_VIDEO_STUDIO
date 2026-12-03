@@ -1,0 +1,232 @@
+"""Write editable FCPXML timelines for DaVinci Resolve Free."""
+
+from __future__ import annotations
+
+import re
+import tempfile
+from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
+from threading import Event
+from xml.etree import ElementTree as ET
+
+from .audio import SOUNDTRACK_RATE
+from .director import generate
+from .media import MediaTools, Progress, check_cancel, number, quiet_progress
+from .project import Asset, PlacedClip, Project, StudioError, ensure_separate, publish_new
+
+
+@dataclass(frozen=True)
+class ResolveExport:
+    path: Path
+    soundtrack: Path | None
+    frames: int
+    fps: int
+    shots: int
+    notes: tuple[str, ...]
+
+
+def _time(seconds: Fraction | int) -> str:
+    return f"{seconds}s"
+
+
+def _rate(asset: Asset, timeline_fps: int) -> Fraction:
+    if asset.frame_rate:
+        try:
+            reported = Fraction(asset.frame_rate)
+            if reported > 0:
+                return reported.limit_denominator(1_000_000)
+        except (ValueError, ZeroDivisionError):
+            pass
+    return Fraction(asset.fps).limit_denominator(1001) if asset.fps > 0 else Fraction(timeline_fps)
+
+
+def _timecode_origin(value: str, rate: Fraction) -> Fraction:
+    match = re.fullmatch(r"(\d{2}):([0-5]\d):([0-5]\d)([:;])(\d{2,3})", value)
+    if not match:
+        return Fraction(0)
+    hours, minutes, seconds, separator, frames = match.groups()
+    nominal = round(rate)
+    if not 0 <= int(frames) < nominal:
+        return Fraction(0)
+    mins = int(hours) * 60 + int(minutes)
+    count = (mins * 60 + int(seconds)) * nominal + int(frames)
+    if separator == ";" and nominal in (30, 60, 120) and rate == Fraction(nominal * 1000, 1001):
+        count -= (nominal // 15) * (mins - mins // 10)
+    return Fraction(count, rate)
+
+
+def _source_start(asset: Asset, wanted: Fraction, duration: Fraction, rate: Fraction) -> Fraction:
+    if asset.kind == "image":
+        return Fraction(0)
+    available = Fraction(str(asset.duration)) - duration
+    if available < 0 or wanted > available + 1 / rate:
+        raise StudioError(f"The selected trim extends beyond {asset.name}. Check whether the source has changed.")
+    # Conform the in-point to a source frame while keeping the full shot in bounds.
+    frame = min(round(wanted * rate), (available * rate).__floor__())
+    return _timecode_origin(asset.timecode, rate) + Fraction(frame, rate)
+
+
+def _picture(resources: ET.Element, asset: Asset, key: str, rate: Fraction) -> None:
+    format_id = key + "f"
+    picture_format = {"id": format_id, "width": str(asset.width), "height": str(asset.height)}
+    attributes = {"id": key, "name": asset.name, "start": "0s", "hasVideo": "1", "format": format_id}
+    if asset.kind == "image":
+        picture_format["name"] = "FFVideoFormatRateUndefined"
+        attributes["hasAudio"] = "0"
+    else:
+        picture_format["frameDuration"] = _time(1 / rate)
+        attributes["start"] = _time(_timecode_origin(asset.timecode, rate))
+        attributes["duration"] = _time(Fraction(str(asset.duration)).limit_denominator(1_000_000))
+        if asset.audio_index >= 0:
+            attributes.update(hasAudio="1", audioSources="1")
+            if asset.audio_channels:
+                attributes["audioChannels"] = str(asset.audio_channels)
+            if asset.audio_rate:
+                attributes["audioRate"] = str(asset.audio_rate)
+    ET.SubElement(resources, "format", picture_format)
+    source = ET.SubElement(resources, "asset", attributes)
+    ET.SubElement(source, "media-rep", kind="original-media", src=Path(asset.path).resolve().as_uri())
+
+
+def _document(project: Project, shots: list[PlacedClip], sources: dict[str, Asset], soundtrack: Path | None,
+              keep_source_audio: bool) -> tuple[ET.Element, int]:
+    fps = project.export.fps
+    width, height = project.export.dimensions()
+    total_frames = shots[-1].start_frame + shots[-1].frames
+    total = Fraction(total_frames, fps)
+    root = ET.Element("fcpxml", version="1.10")
+    resources = ET.SubElement(root, "resources")
+    ET.SubElement(resources, "format", id="r1", frameDuration=_time(Fraction(1, fps)),
+                  width=str(width), height=str(height))
+    refs = {}
+    rates = {}
+    for index, (path, asset) in enumerate(sources.items(), 2):
+        refs[path] = ref = f"r{index}"
+        rates[path] = rate = _rate(asset, fps)
+        _picture(resources, asset, ref, rate)
+    if soundtrack:
+        music = ET.SubElement(resources, "asset", id="rMusic", name=soundtrack.name, start="0s",
+                              duration=_time(total), hasAudio="1", audioSources="1",
+                              audioChannels="2", audioRate=str(SOUNDTRACK_RATE))
+        ET.SubElement(music, "media-rep", kind="original-media", src=soundtrack.as_uri())
+
+    library = ET.SubElement(root, "library")
+    event = ET.SubElement(library, "event", name="AI Studio")
+    timeline = ET.SubElement(event, "project", name=project.title or project.name)
+    sequence = ET.SubElement(timeline, "sequence", format="r1", duration=_time(total),
+                             tcStart="0s", tcFormat="NDF", audioLayout="stereo", audioRate="48k")
+    spine = ET.SubElement(sequence, "spine")
+
+    # Existing overlapping edits become cuts at the overlap midpoint. Both the
+    # sequence duration and the overall music alignment stay the same.
+    boundaries = [shot.start_frame + shot.incoming // 2 for shot in shots] + [total_frames]
+    for index, shot in enumerate(shots):
+        path = shot.asset.path
+        asset = sources[path]
+        offset = Fraction(boundaries[index], fps)
+        duration = Fraction(boundaries[index + 1] - boundaries[index], fps)
+        wanted = Fraction(str(shot.clip.start))
+        if asset.kind == "video":
+            wanted += offset - Fraction(shot.start_frame, fps)
+        start = _source_start(asset, wanted, duration, rates[path])
+        item = ET.SubElement(spine, "asset-clip", ref=refs[path], name=asset.name,
+                             offset=_time(offset), start=_time(start), duration=_time(duration))
+        if soundtrack and not keep_source_audio and asset.audio_index >= 0:
+            item.set("srcEnable", "video")
+        if soundtrack and index == 0:
+            # Connected clips use the parent clip's source clock as their offset.
+            ET.SubElement(item, "asset-clip", ref="rMusic", lane="-1", offset=_time(start),
+                          name=soundtrack.name, start="0s", duration=_time(total), srcEnable="audio", audioRole="music")
+    return root, total_frames
+
+
+def export_resolve(project: Project, output: Path, tools: MediaTools, *, keep_source_audio: bool | None = None,
+                   progress: Progress = quiet_progress, cancel: Event | None = None) -> ResolveExport:
+    if output.suffix.lower() != ".fcpxml":
+        raise StudioError("Choose a .fcpxml filename for the Resolve timeline.")
+    keep_source_audio = project.keep_source_audio if keep_source_audio is None else keep_source_audio
+    shots = project.placements()
+    if not shots:
+        raise StudioError("Generate or add some shots before exporting a timeline.")
+    if any(shot.clip.speed != 1 or shot.clip.ramp for shot in shots if shot.asset.kind == "video"):
+        raise StudioError("The Resolve XML exporter supports straight-speed shots. "
+                          "Use the resolve command to plan a new cut, or reset speed and ramps before exporting.")
+    protected = [asset.path for asset in project.assets] + [project.music]
+    ensure_separate(output, protected)
+    if output.exists() or output.is_symlink():
+        raise StudioError(f"An export already exists at {output.name}. Choose a new filename.")
+    output = output.absolute()
+    soundtrack = output.with_name(output.stem + "-music.wav") if project.music else None
+    if soundtrack:
+        ensure_separate(soundtrack, protected)
+        if soundtrack.exists() or soundtrack.is_symlink():
+            raise StudioError(f"An export already exists at {soundtrack.name}. Choose a new timeline filename.")
+
+    notes = []
+    if any(shot.incoming for shot in shots):
+        notes.append("Overlapping transitions were converted to straight cuts at their midpoints.")
+    sources = {}
+    for shot in shots:
+        if shot.asset.path in sources:
+            continue
+        check_cancel(cancel)
+        asset = tools.probe(Path(shot.asset.path), cancel)
+        if asset.kind != shot.asset.kind:
+            raise StudioError(f"The source type changed for {asset.name}. Replan with the current media.")
+        sources[shot.asset.path] = asset
+    root, frames = _document(project, shots, sources, soundtrack, keep_source_audio)
+    fps = project.export.fps
+    duration = frames / fps
+    try:
+        with tempfile.TemporaryDirectory(prefix=".studio-resolve-", dir=output.parent) as folder:
+            work = Path(folder)
+            xml = work / "timeline.fcpxml"
+            ET.indent(root)
+            xml.write_bytes(b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n'
+                            + ET.tostring(root, encoding="utf-8") + b"\n")
+            audio = work / "music.wav"
+            if soundtrack:
+                music = tools.probe(Path(project.music), cancel)
+                if music.audio_index < 0 or music.duration <= 0:
+                    raise StudioError("The soundtrack needs a readable audio stream with a known duration.")
+                seconds = number(duration)
+                fade = min(.5, duration / 4)
+                gain = project.music_volume if keep_source_audio else 1.0
+                args = [
+                    *tools.input(music.path, "-stream_loop", "-1", "-threads", "2"),
+                    "-map", f"0:{music.audio_index}", "-vn", "-t", seconds, "-ac", "2", "-ar", str(SOUNDTRACK_RATE),
+                    "-af", f"volume={number(gain)},alimiter=limit=.95:level=false:latency=true,"
+                           f"afade=t=in:d={number(fade / 4)},"
+                           f"afade=t=out:st={number(duration - fade)}:d={number(fade)}",
+                    "-c:a", "pcm_s16le", str(audio),
+                ]
+                progress(.15, "Preparing Resolve soundtrack")
+                tools.render_command(args, work, duration,
+                                     lambda ratio, status: progress(.15 + ratio * .75, status),
+                                     "Preparing Resolve soundtrack", cancel)
+            check_cancel(cancel)
+            wrote_audio = False
+            try:
+                if soundtrack:
+                    publish_new(audio, soundtrack)
+                    wrote_audio = True
+                publish_new(xml, output)
+            except (OSError, StudioError):
+                if wrote_audio:
+                    soundtrack.unlink(missing_ok=True)
+                raise
+    except OSError as exc:
+        raise StudioError(f"Could not write the Resolve export: {exc}") from exc
+    progress(1.0, f"Exported {len(shots)} shots for Resolve")
+    return ResolveExport(output, soundtrack, frames, fps, len(shots), tuple(notes))
+
+def prepare_resolve(project: Project, output: Path, tools: MediaTools, *,
+                    progress: Progress = quiet_progress, cancel: Event | None = None
+                    ) -> tuple[Project, ResolveExport]:
+    """Analyze, plan, and publish a new rough cut using the same workflow as the desktop."""
+    edit = generate(project, tools, lambda ratio, label: progress(.75 * ratio, label), cancel)
+    exported = export_resolve(edit, output, tools,
+                              progress=lambda ratio, label: progress(.75 + .25 * ratio, label),
+                              cancel=cancel)
+    return edit, exported

@@ -1,0 +1,175 @@
+import hashlib
+import shutil
+import wave
+from fractions import Fraction
+from pathlib import Path
+from threading import Event
+from xml.etree import ElementTree as ET
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from ai_studio.cli import main
+from ai_studio.media import MediaTools
+from ai_studio.project import Cancelled, Clip, Export, Project, StudioError, load_project
+from ai_studio.resolve import _timecode_origin, export_resolve
+
+
+@pytest.fixture
+def tools():
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg and FFprobe are required")
+    return MediaTools()
+
+
+def _seconds(value):
+    return Fraction(value.removesuffix("s"))
+
+
+def _clip(tools, path, input_filter, rate, *, timecode=""):
+    command = tools.command("-y", "-filter_threads", "1", "-f", "lavfi", "-i", input_filter,
+                            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-r", rate,
+                            "-t", "4.8", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-threads", "2",
+                            "-c:a", "aac")
+    if timecode:
+        command += ["-timecode", timecode]
+    tools.capture([*command, str(path)], timeout=35)
+    return path
+
+
+def _pulse_track(path):
+    sample_rate = 16000
+    waveform = np.zeros(sample_rate * 8, dtype=np.int16)
+    pulse = np.random.default_rng(7).integers(-21000, 21000, 160, dtype=np.int16)
+    for step in range(16):
+        position = round((.24 + step / 2) * sample_rate)
+        waveform[position:position + len(pulse)] = pulse
+    with wave.open(str(path), "wb") as handle:
+        handle.setparams((1, 2, sample_rate, 0, "NONE", "not compressed"))
+        handle.writeframes(waveform.astype("<i2").tobytes())
+
+
+def test_cli_exports_30_second_resolve_reel(tools, tmp_path, capsys):
+    footage = tmp_path / "Footage with spaces"
+    footage.mkdir()
+    colours = ("indigo", "coral", "teal", "gold", "dodgerblue", "olive")
+    for index, colour in enumerate(colours):
+        rate = ("24", "25", "30000/1001")[index % 3]
+        _clip(tools, footage / f"{index} & footage.mp4",
+              f"color={colour}:s=320x180:r={rate},drawgrid=w={24 + index * 3}:h=19:t=2:c=white@.2",
+              rate, timecode="01:00:00;00" if index == 2 else "")
+    first_still = footage / "Poster #1.png"
+    second_still = footage / "Café & view.png"
+    Image.new("RGB", (360, 640), (195, 47, 121)).save(first_still)
+    Image.new("RGB", (300, 200), (9, 180, 188)).save(second_still)
+    music = tmp_path / "Beat track.wav"
+    _pulse_track(music)
+    originals = {path: hashlib.sha256(path.read_bytes()).digest() for path in [*footage.iterdir(), music]}
+    output = tmp_path / "First reel.fcpxml"
+    native = tmp_path / "First reel.studio.json"
+    assert main(["resolve", str(footage), "--music", str(music), "--output", str(output),
+                 "--project", str(native), "--preset", "Cinematic", "--quiet",
+                 "--prompt", '30-second cinematic reel, 9:16, beat synced, title "Mixed & ready"']) == 0
+    logs = capsys.readouterr()
+    assert "30.000s" in logs.out
+    assert "music onsets" in logs.err
+
+    root = ET.parse(output).getroot()
+    assert root.attrib["version"] == "1.10"
+    assert root.find("./library/event/project").attrib["name"] == "Mixed & ready"
+    sequence = root.find(".//sequence")
+    fmt = root.find("./resources/format[@id='r1']")
+    spine = sequence.findall("./spine/asset-clip")
+    assert _seconds(sequence.attrib["duration"]) == 30
+    assert (fmt.attrib["width"], fmt.attrib["height"], fmt.attrib["frameDuration"]) == ("1080", "1920", "1/30s")
+    assert len(spine) >= 7
+    position = Fraction(0)
+    beat_cuts = 0
+    for item in spine:
+        assert _seconds(item.attrib["offset"]) == position
+        assert position * 30 == int(position * 30)
+        if position and abs(round((float(position) - .24) * 2) / 2 + .24 - float(position)) <= .045:
+            beat_cuts += 1
+        position += _seconds(item.attrib["duration"])
+    assert position == 30
+    assert beat_cuts >= 3
+    resources = {item.attrib["id"]: item for item in root.findall("./resources/asset")}
+    used_uris = {resources[item.attrib["ref"]].find("media-rep").attrib["src"] for item in spine}
+    assert used_uris.issubset({path.as_uri() for path in footage.iterdir()})
+    assert first_still.as_uri() in used_uris or second_still.as_uri() in used_uris
+    assert all(item.attrib["srcEnable"] == "video" for item in spine if item.attrib["name"].endswith(".mp4"))
+    connected = spine[0].find("asset-clip")
+    assert connected.attrib["lane"] == "-1" and connected.attrib["audioRole"] == "music"
+    assert connected.attrib["offset"] == spine[0].attrib["start"]
+    assert _seconds(connected.attrib["duration"]) == 30
+    soundtrack = tmp_path / "First reel-music.wav"
+    audio = tools.probe(soundtrack)
+    assert (audio.duration, audio.audio_rate, audio.audio_channels) == (30, 48000, 2)
+    assert resources[connected.attrib["ref"]].find("media-rep").attrib["src"] == soundtrack.as_uri()
+    assert all(c.speed == 1 and c.overlap == 0 for c in load_project(native).clips)
+    assert all(hashlib.sha256(path.read_bytes()).digest() == digest for path, digest in originals.items())
+
+
+def test_existing_overlaps_and_source_timecode(tools, tmp_path):
+    source = _clip(tools, tmp_path / "clip & name.mp4", "testsrc2=s=320x180:r=30000/1001", "30000/1001",
+                   timecode="01:00:00;00")
+    media = tools.probe(source)
+    project = Project(assets=[media], export=Export(fps=30),
+                      clips=[Clip(media.path, .5, 2), Clip(media.path, 2.3, 2, transition="fade", overlap=.4)])
+    output = tmp_path / "timeline.fcpxml"
+    result = export_resolve(project, output, tools)
+    root = ET.parse(output).getroot()
+    positions = root.findall(".//spine/asset-clip")
+    assert result.frames == 108 and result.soundtrack is None
+    assert [p.get("offset") for p in positions] == ["0s", "9/5s"]
+    assert [p.get("duration") for p in positions] == ["9/5s", "9/5s"]
+    assert media.timecode == "01:00:00;00"
+    assert media.frame_rate == "30000/1001"
+    origin = _timecode_origin(media.timecode, Fraction(30000, 1001))
+    assert _seconds(root.find("./resources/asset").get("start")) == origin
+    assert _seconds(positions[0].get("start")) == origin + Fraction(15 * 1001, 30000)
+    assert positions[0].get("srcEnable") is None
+    with pytest.raises(StudioError, match="already exists"):
+        export_resolve(project, output, tools)
+    project.clips[0].speed = .7
+    with pytest.raises(StudioError, match="straight-speed"):
+        export_resolve(project, tmp_path / "retimed.fcpxml", tools)
+
+
+def test_insufficient_footage_and_cancellation(tools, tmp_path, capsys):
+    image = tmp_path / "single.png"
+    Image.new("RGB", (320, 180), (23, 45, 67)).save(image)
+    output = tmp_path / "too little.fcpxml"
+    assert main(["resolve", str(image), "--output", str(output), "--quiet"]) == 1
+    assert "more distinct usable footage" in capsys.readouterr().err
+    assert not output.exists()
+    music = tmp_path / "original.wav"
+    _pulse_track(music)
+    asset = tools.probe(image)
+    project = Project(assets=[asset], music=str(music), clips=[Clip(asset.path, 0, 2)])
+    cancelled = Event()
+    with pytest.raises(Cancelled):
+        export_resolve(project, output, tools, cancel=cancelled,
+                       progress=lambda *_: cancelled.set())
+    assert not output.exists()
+    assert not (tmp_path / "too little-music.wav").exists()
+    assert not list(tmp_path.glob(".studio-resolve-*"))
+
+
+def test_legacy_project_reuses_cuts_without_standalone_settings(tmp_path):
+    import json
+
+    path = tmp_path / "legacy.studio.json"
+    source = str(tmp_path / "source.mp4")
+    path.write_text(json.dumps({
+        "schema": 1,
+        "assets": [{"path": source, "kind": "video", "width": 640, "height": 360,
+                    "duration": 7, "video_index": 0}],
+        "clips": [{"asset": source, "start": 1, "duration": 2, "grade": "warm", "zoom": .1}],
+        "export": {"ratio": "16:9", "resolution": 1080, "fps": 30, "quality": "High", "encoder": "NVIDIA"},
+        "subtitle_model": "legacy model", "normalize": True, "source_volume": .85,
+    }), encoding="utf-8")
+    project = load_project(path)
+    assert [(shot.clip.start, shot.frames) for shot in project.placements()] == [(1, 60)]
+    assert project.export.dimensions() == (1920, 1080)
