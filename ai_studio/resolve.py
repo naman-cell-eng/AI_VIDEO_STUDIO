@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import tempfile
 from dataclasses import dataclass
 from fractions import Fraction
@@ -14,9 +13,10 @@ from .audio import SOUNDTRACK_RATE
 from .captions import prepare_captions
 from .director import generate
 from .media import MediaTools, Progress, check_cancel, number, quiet_progress
-from .project import Asset, Cancelled, PlacedClip, Project, StudioError, ensure_separate, publish_new
+from .project import Asset, Cancelled, Project, StudioError, ensure_separate, publish_new
 from .resolve_legacy import legacy_xml
 from .resolve_media import prepare_media, publish_media
+from .timeline import TimelineCut, compile_cuts, load_source_cuts, rebase_cuts, timecode_origin
 
 RESOLVE_FORMATS = (".xml", ".fcpxml")
 
@@ -33,55 +33,8 @@ class ResolveExport:
     media_folder: Path | None = None
 
 
-
-@dataclass(frozen=True)
-class ResolveCut:
-    asset: Asset
-    offset: int
-    frames: int
-    source_rate: Fraction
-    source_start: Fraction
-    source_origin: Fraction
-
 def _time(seconds: Fraction | int) -> str:
     return f"{seconds}s"
-
-
-def _rate(asset: Asset, timeline_fps: int) -> Fraction:
-    if asset.frame_rate:
-        try:
-            reported = Fraction(asset.frame_rate)
-            if reported > 0:
-                return reported.limit_denominator(1_000_000)
-        except (ValueError, ZeroDivisionError):
-            pass
-    return Fraction(asset.fps).limit_denominator(1001) if asset.fps > 0 else Fraction(timeline_fps)
-
-
-def _timecode_origin(value: str, rate: Fraction) -> Fraction:
-    match = re.fullmatch(r"(\d{2}):([0-5]\d):([0-5]\d)([:;])(\d{2,3})", value)
-    if not match:
-        return Fraction(0)
-    hours, minutes, seconds, separator, frames = match.groups()
-    nominal = round(rate)
-    if not 0 <= int(frames) < nominal:
-        return Fraction(0)
-    mins = int(hours) * 60 + int(minutes)
-    count = (mins * 60 + int(seconds)) * nominal + int(frames)
-    if separator == ";" and nominal in (30, 60, 120) and rate == Fraction(nominal * 1000, 1001):
-        count -= (nominal // 15) * (mins - mins // 10)
-    return Fraction(count, rate)
-
-
-def _source_start(asset: Asset, wanted: Fraction, duration: Fraction, rate: Fraction) -> Fraction:
-    if asset.kind == "image":
-        return Fraction(0)
-    available = Fraction(str(asset.duration)) - duration
-    if available < 0 or wanted > available + 1 / rate:
-        raise StudioError(f"The selected trim extends beyond {asset.name}. Check whether the source has changed.")
-    # Conform the in-point to a source frame while keeping the full shot in bounds.
-    frame = min(round(wanted * rate), (available * rate).__floor__())
-    return _timecode_origin(asset.timecode, rate) + Fraction(frame, rate)
 
 
 def _picture(resources: ET.Element, asset: Asset, key: str, rate: Fraction) -> None:
@@ -93,7 +46,7 @@ def _picture(resources: ET.Element, asset: Asset, key: str, rate: Fraction) -> N
         attributes["hasAudio"] = "0"
     else:
         picture_format["frameDuration"] = _time(1 / rate)
-        attributes["start"] = _time(_timecode_origin(asset.timecode, rate))
+        attributes["start"] = _time(timecode_origin(asset.timecode, rate))
         attributes["duration"] = _time(Fraction(str(asset.duration)).limit_denominator(1_000_000))
         if asset.audio_index >= 0:
             attributes.update(hasAudio="1", audioSources="1")
@@ -106,29 +59,7 @@ def _picture(resources: ET.Element, asset: Asset, key: str, rate: Fraction) -> N
     ET.SubElement(source, "media-rep", kind="original-media", src=Path(asset.path).resolve().as_uri())
 
 
-def _compile_cuts(shots: list[PlacedClip], sources: dict[str, Asset], fps: int,
-                  offsets: dict[str, Fraction] | None = None) -> list[ResolveCut]:
-    # A legacy transition becomes a straight cut at the midpoint of the overlap.
-    boundaries = [shot.start_frame + shot.incoming // 2 for shot in shots]
-    boundaries.append(shots[-1].start_frame + shots[-1].frames)
-    cuts = []
-    for index, shot in enumerate(shots):
-        asset = sources[shot.asset.path]
-        offset = boundaries[index]
-        frames = boundaries[index + 1] - offset
-        wanted = Fraction(str(shot.clip.start))
-        if asset.kind == "video":
-            wanted += Fraction(offset - shot.start_frame, fps)
-            if offsets is not None:
-                wanted -= offsets.get(shot.asset.path, Fraction(0))
-        rate = _rate(asset, fps)
-        origin = _timecode_origin(asset.timecode, rate) if asset.kind == "video" else Fraction(0)
-        start = _source_start(asset, wanted, Fraction(frames, fps), rate)
-        cuts.append(ResolveCut(asset, offset, frames, rate, start, origin))
-    return cuts
-
-
-def _document(project: Project, cuts: list[ResolveCut], soundtrack: Path | None,
+def _document(project: Project, cuts: list[TimelineCut], soundtrack: Path | None,
               keep_source_audio: bool) -> ET.Element:
     fps = project.export.fps
     width, height = project.export.dimensions()
@@ -174,12 +105,6 @@ def export_resolve(project: Project, output: Path, tools: MediaTools, *, keep_so
     if suffix not in RESOLVE_FORMATS:
         raise StudioError("Choose .xml or .fcpxml for the Resolve timeline.")
     keep_source_audio = project.keep_source_audio if keep_source_audio is None else keep_source_audio
-    shots = project.placements()
-    if not shots:
-        raise StudioError("Generate or add some shots before exporting a timeline.")
-    if any(shot.clip.speed != 1 or shot.clip.ramp for shot in shots if shot.asset.kind == "video"):
-        raise StudioError("The Resolve XML exporter supports straight-speed shots. "
-                          "Use the resolve command to plan a new cut, or reset speed and ramps before exporting.")
     protected = [asset.path for asset in project.assets] + [project.music]
     ensure_separate(output, protected)
     if output.exists() or output.is_symlink():
@@ -200,22 +125,14 @@ def export_resolve(project: Project, output: Path, tools: MediaTools, *, keep_so
         if captions.exists() or captions.is_symlink():
             raise StudioError(f"An export already exists at {captions.name}. Choose a new timeline filename.")
 
+    shots, sources = load_source_cuts(project, tools, cancel)
     notes = []
     if captions and soundtrack and not keep_source_audio:
         notes.append("Enable camera audio if you want the captioned speech to be audible in Resolve.")
     if any(shot.incoming for shot in shots):
         notes.append("Overlapping transitions were converted to straight cuts at their midpoints.")
-    sources = {}
-    for shot in shots:
-        if shot.asset.path in sources:
-            continue
-        check_cancel(cancel)
-        asset = tools.probe(Path(shot.asset.path), cancel)
-        if asset.kind != shot.asset.kind:
-            raise StudioError(f"The source type changed for {asset.name}. Replan with the current media.")
-        sources[shot.asset.path] = asset
     fps = project.export.fps
-    original_cuts = _compile_cuts(shots, sources, fps)
+    original_cuts = compile_cuts(shots, sources, fps)
     frames = original_cuts[-1].offset + original_cuts[-1].frames
     duration = frames / fps
     media_suffix = "-resolve-media" if suffix == ".xml" else "-fcpxml-media"
@@ -231,7 +148,7 @@ def export_resolve(project: Project, output: Path, tools: MediaTools, *, keep_so
                 notes.extend(prepared.notes)
                 media_staged = prepared.files
                 if media_staged:
-                    cuts = _compile_cuts(shots, prepared.sources, fps, prepared.offsets)
+                    cuts = rebase_cuts(original_cuts, prepared.sources, prepared.offsets, fps)
             if suffix == ".xml":
                 root = legacy_xml(project, cuts, soundtrack, keep_source_audio)
             else:

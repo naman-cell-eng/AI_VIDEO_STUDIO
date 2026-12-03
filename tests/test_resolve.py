@@ -13,7 +13,8 @@ from PIL import Image
 from ai_studio.cli import main
 from ai_studio.media import MediaTools
 from ai_studio.project import Cancelled, Clip, Export, Project, StudioError, load_project
-from ai_studio.resolve import _timecode_origin, export_resolve
+from ai_studio.resolve import export_resolve
+from ai_studio.timeline import timecode_origin
 
 
 @pytest.fixture
@@ -126,7 +127,7 @@ def test_existing_overlaps_and_source_timecode(tools, tmp_path):
     assert [p.get("duration") for p in positions] == ["9/5s", "9/5s"]
     assert media.timecode == "01:00:00;00"
     assert media.frame_rate == "30000/1001"
-    origin = _timecode_origin(media.timecode, Fraction(30000, 1001))
+    origin = timecode_origin(media.timecode, Fraction(30000, 1001))
     assert _seconds(root.find("./resources/asset").get("start")) == origin
     assert _seconds(positions[0].get("start")) == origin + Fraction(15 * 1001, 30000)
     assert positions[0].get("srcEnable") is None
@@ -307,7 +308,9 @@ def test_prepared_media_preserves_continuity_and_originals(tools, tmp_path):
     Image.new("RGB", (240, 320), (120, 60, 220)).save(photo)
     supported = _clip(tools, tmp_path / "Supported original.mp4", "testsrc2=s=320x180:r=30", "30")
     assets = [tools.probe(path) for path in (footage, photo, supported)]
-    track = [Clip(assets[0].path, 3.4, 1.5), Clip(assets[1].path, 0, 1.0),
+    # The source snaps 3.417s to 3.400s at 25 fps. Snapping the raw request at
+    # 30 fps instead would put the first in-point one frame late in the copy.
+    track = [Clip(assets[0].path, 3.417, 1.5), Clip(assets[1].path, 0, 1.0),
              Clip(assets[0].path, 5.4, .8), Clip(assets[2].path, .2, 1.2)]
     project = Project(name="Compatibility", assets=assets, clips=track, prepare_media=True)
     hashes = {path: hashlib.sha256(path.read_bytes()).digest() for path in (footage, photo, supported)}

@@ -15,7 +15,7 @@ from .media import MediaTools, Progress, check_cancel, number
 from .project import Asset, StudioError, publish_new
 
 if TYPE_CHECKING:
-    from .resolve import ResolveCut
+    from .timeline import TimelineCut
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,7 @@ def _scaled_dimensions(asset: Asset) -> tuple[int, int]:
     return max(2, round(asset.width * scale / 2) * 2), max(2, round(asset.height * scale / 2) * 2)
 
 
-def _window(cuts: list[ResolveCut], fps: int) -> tuple[Fraction, Fraction]:
+def _window(cuts: list[TimelineCut], fps: int) -> tuple[Fraction, Fraction]:
     starts = [cut.source_start - cut.source_origin for cut in cuts]
     low = max(0, math.floor(min(starts) * fps) - fps)
     high = max(start + Fraction(cut.frames, fps) for start, cut in zip(starts, cuts))
@@ -47,7 +47,7 @@ def _window(cuts: list[ResolveCut], fps: int) -> tuple[Fraction, Fraction]:
     return Fraction(low, fps), Fraction(max(1, math.ceil(high * fps) - low), fps)
 
 
-def _transcode(tools: MediaTools, asset: Asset, cuts: list[ResolveCut], output: Path, fps: int,
+def _transcode(tools: MediaTools, asset: Asset, cuts: list[TimelineCut], output: Path, fps: int,
                progress: Progress, cancel: Event | None) -> Fraction:
     width, height = _scaled_dimensions(asset)
     size = f"scale={width}:{height}:flags=lanczos,setsar=1"
@@ -73,7 +73,7 @@ def _transcode(tools: MediaTools, asset: Asset, cuts: list[ResolveCut], output: 
     return seek
 
 
-def prepare_media(sources: dict[str, Asset], cuts: list[ResolveCut], fps: int, working: Path,
+def prepare_media(sources: dict[str, Asset], cuts: list[TimelineCut], fps: int, working: Path,
                   destination: Path, tools: MediaTools, progress: Progress,
                   cancel: Event | None) -> PreparedMedia:
     candidates = [path for path, asset in sources.items() if _needs_conversion(asset) and not asset.hdr]
@@ -84,7 +84,7 @@ def prepare_media(sources: dict[str, Asset], cuts: list[ResolveCut], fps: int, w
     if destination.exists() or destination.is_symlink():
         raise StudioError(f"A media folder already exists at {destination.name}. Choose a new timeline filename.")
     working.mkdir()
-    by_path: dict[str, list[ResolveCut]] = defaultdict(list)
+    by_path: dict[str, list[TimelineCut]] = defaultdict(list)
     for cut in cuts:
         by_path[cut.asset.path].append(cut)
 

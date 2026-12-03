@@ -11,7 +11,7 @@ from .audio import SOUNDTRACK_RATE
 from .project import Asset, Project
 
 if TYPE_CHECKING:
-    from .resolve import ResolveCut
+    from .timeline import TimelineCut
 
 
 def _fields(element: ET.Element, **fields: str | int) -> None:
@@ -93,7 +93,7 @@ def _link(node: ET.Element, item_id: str, kind: str, track: int, index: int, gro
         _fields(link, groupindex=group)
 
 
-def legacy_xml(project: Project, cuts: list[ResolveCut], soundtrack: Path | None,
+def legacy_xml(project: Project, cuts: list[TimelineCut], soundtrack: Path | None,
                keep_source_audio: bool) -> ET.Element:
     fps = project.export.fps
     total = cuts[-1].offset + cuts[-1].frames

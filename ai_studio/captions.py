@@ -16,7 +16,7 @@ from .media import MediaTools, Progress, check_cancel, number
 from .project import Cancelled, StudioError
 
 if TYPE_CHECKING:
-    from .resolve import ResolveCut
+    from .timeline import TimelineCut
 
 SPEECH_RATE = 16000
 
@@ -28,7 +28,7 @@ class Caption:
     text: str
 
 
-def speech_audio(cuts: list[ResolveCut], fps: int, output: Path, tools: MediaTools,
+def speech_audio(cuts: list[TimelineCut], fps: int, output: Path, tools: MediaTools,
                  cancel: Event | None = None) -> bool:
     """Assemble selected camera audio on the timeline grid, including silent cuts."""
     has_source = False
@@ -109,7 +109,7 @@ def write_srt(captions: Iterable[Caption], duration: Fraction, output: Path) -> 
     return count
 
 
-def prepare_captions(cuts: list[ResolveCut], fps: int, tools: MediaTools, model: str, stage: Path,
+def prepare_captions(cuts: list[TimelineCut], fps: int, tools: MediaTools, model: str, stage: Path,
                      progress: Progress, cancel: Event | None) -> tuple[Path | None, str]:
     wavefile = stage / "speech.wav"
     progress(.91, "Preparing source speech for subtitles")
