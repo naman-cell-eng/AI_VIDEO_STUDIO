@@ -2,7 +2,7 @@
 setlocal EnableExtensions
 pushd "%~dp0" || exit /b 1
 set "PYTHONUTF8=1"
-set "PATH=%LOCALAPPDATA%\Microsoft\WinGet\Links;%PATH%"
+set "PATH=%LOCALAPPDATA%\Microsoft\WinGet\Links;%ProgramFiles%\WinGet\Links;%PATH%"
 
 if exist ".venv\Scripts\python.exe" goto python_ready
 py -3.12 -c "import sys; assert sys.maxsize > 2**32" >nul 2>nul
@@ -37,10 +37,14 @@ where winget >nul 2>nul
 if errorlevel 1 goto missing_ffmpeg
 winget install --id Gyan.FFmpeg --exact --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity
 if errorlevel 1 goto missing_ffmpeg
+where ffmpeg >nul 2>nul
+if errorlevel 1 goto missing_ffmpeg
+where ffprobe >nul 2>nul
+if errorlevel 1 goto missing_ffmpeg
 
 :verify
 ".venv\Scripts\python.exe" -m ai_studio doctor
-if errorlevel 1 goto missing_ffmpeg
+if errorlevel 1 goto failed
 echo.
 echo Setup complete. Double-click Start-AI-Studio.cmd to open AI Studio.
 popd
