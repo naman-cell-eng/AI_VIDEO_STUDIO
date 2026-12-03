@@ -67,7 +67,7 @@ def parser() -> argparse.ArgumentParser:
     resolve.add_argument("--resolution", type=int, choices=RESOLUTIONS, default=1080)
     resolve.add_argument("--fps", type=int, choices=FRAME_RATES, default=30)
     resolve.add_argument("--vision-model", type=Path)
-    resolve.add_argument("--output", type=Path, required=True, help="Destination .fcpxml timeline.")
+    resolve.add_argument("--output", type=Path, required=True, help="Destination .xml or .fcpxml timeline.")
     resolve.add_argument("--project", type=Path, help="Optionally save the AI Studio source list and plan.")
     resolve.add_argument("--keep-source-audio", action="store_true")
     resolve.add_argument("--quiet", action="store_true")

@@ -47,7 +47,7 @@ def test_desktop_import_generate_and_save_resolve_plan(app, tmp_path, monkeypatc
     window = StudioWindow(tools, tmp_path, prefs)
     errors = []
     window._report_error = lambda error: errors.append(str(error))
-    output = tmp_path / "Golden-hour.fcpxml"
+    output = tmp_path / "Golden-hour.xml"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(output), ""))
     window.show()
     try:
@@ -67,10 +67,11 @@ def test_desktop_import_generate_and_save_resolve_plan(app, tmp_path, monkeypatc
         QTest.mouseClick(window.resolve_button, Qt.MouseButton.LeftButton)
         wait_for(app, lambda: window._job is None)
         assert not errors
-        assert (tmp_path / "Golden-hour-music.wav").is_file()
+        assert (tmp_path / "Golden-hour-resolve-music.wav").is_file()
         xml = ET.parse(output)
-        assert xml.find(".//sequence").get("duration") == "4s"
-        assert xml.find("./resources/format[@id='r1']").get("height") == "900"
+        assert xml.getroot().tag == "xmeml"
+        assert xml.findtext("./sequence/duration") == "120"
+        assert xml.findtext("./sequence/media/video/format/samplecharacteristics/height") == "900"
         assert "4.00s" in window.message.text() and "File → Import → Timeline" in window.message.text()
 
         saved = tmp_path / "Golden-hour.studio.json"

@@ -23,7 +23,7 @@ from .project import (
     FRAME_RATES, PROJECT_SUFFIX, RATIOS, RESOLUTIONS, Asset, Cancelled, Export, Project, StudioError,
     load_project, save_project,
 )
-from .resolve import ResolveExport, export_resolve, prepare_resolve
+from .resolve import RESOLVE_FORMATS, ResolveExport, export_resolve, prepare_resolve
 
 LOG = logging.getLogger(__name__)
 MEDIA_PATTERN = " ".join("*" + item for item in sorted(MEDIA_EXTENSIONS))
@@ -259,7 +259,7 @@ class StudioWindow(QMainWindow):
     def _summarize_export(self) -> None:
         settings = self._output_settings()
         width, height = settings.dimensions()
-        self.export_summary.setText(f"{width} × {height} · {settings.fps} fps · Resolve FCPXML")
+        self.export_summary.setText(f"{width} × {height} · {settings.fps} fps · Resolve timeline")
 
     def _snapshot(self) -> Project:
         project = self.project.copy()
@@ -510,13 +510,15 @@ class StudioWindow(QMainWindow):
 
     def resolve_dialog(self, *, plan: bool = True) -> None:
         directory = self.settings.value("export_directory", str(Path.home()), type=str)
-        default = str(Path(directory) / (self.project.name + ".fcpxml"))
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Save Resolve timeline", default, "Final Cut Pro XML (*.fcpxml)",
+        default = str(Path(directory) / (self.project.name + ".xml"))
+        path, selected = QFileDialog.getSaveFileName(
+            self, "Save Resolve timeline", default,
+            "Resolve XML (*.xml);;Final Cut Pro XML (*.fcpxml)",
             options=QFileDialog.Option.DontConfirmOverwrite,
         )
         if path:
-            output = Path(path if Path(path).suffix.lower() == ".fcpxml" else path + ".fcpxml")
+            extension = ".fcpxml" if "(*.fcpxml)" in selected else ".xml"
+            output = Path(path if Path(path).suffix.lower() in RESOLVE_FORMATS else path + extension)
             self.resolve_to(output, plan=plan)
 
     def resolve_to(self, output: Path, *, plan: bool = True) -> None:

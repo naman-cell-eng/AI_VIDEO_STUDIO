@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- Added Final Cut Pro 7 XML v5 as the default Resolve export. FCPXML 1.10 remains available.
+- Preserved source in-points, timeline frame counts, mixed-rate file metadata, stills and separate linked stereo music channels in the alternate format.
+- Validated both exports against Apple's schemas. Actual Resolve import on the target laptop remains an acceptance check.
+
 ## 0.2.0
 
 - Reoriented AI Studio around DaVinci Resolve Free. Removed the standalone MP4 renderer, timeline editor and their dependencies.

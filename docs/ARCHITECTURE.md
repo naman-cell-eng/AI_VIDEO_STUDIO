@@ -7,7 +7,7 @@ flowchart TD
     D["Prompt and preset"] --> E["Creative director"]
     C --> E
     E --> F["Frame-based cut plan"]
-    F --> G["FCPXML and WAV"]
+    F --> G["Resolve XML and WAV"]
     G --> H["Resolve Free"]
 ```
 
@@ -18,7 +18,7 @@ flowchart TD
 | `audio.py` | Spectral-flux onset detection and loop-aware beat positions |
 | `director.py` | Local prompt interpretation, preset pacing, shot selection, exact duration planning and beat snapping |
 | `project.py` | Versioned local plan data, source validation, frame timing and atomic writes |
-| `resolve.py` | FCPXML export, source timecode and WAV preparation |
+| `resolve.py` and `resolve_legacy.py` | Shared cut timing and WAV preparation, FCPXML 1.10 and Final Cut Pro 7 XML export |
 | `desktop.py` and `cli.py` | Media selection, planning inputs, background progress and export |
 | `models.py` | Optional local CPU CLIP adapter for semantic labels |
 

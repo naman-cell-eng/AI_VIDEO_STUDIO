@@ -7,8 +7,8 @@ AI Studio analyzes local videos, images and music, then builds an editable rough
 1. Install [64-bit Python 3.11 or 3.12](https://www.python.org/downloads/) and [DaVinci Resolve Free](https://www.blackmagicdesign.com/products/davinciresolve).
 2. Clone this repository or download and extract its ZIP. Run **Setup-Windows.cmd** to set up Python dependencies and install FFmpeg if needed.
 3. Open **Start-AI-Studio.cmd**. Drag in videos or stills and choose a soundtrack.
-4. Choose **Cinematic** or write a prompt such as *“30-second cinematic reel, vertical 9:16, beat-synced cuts, title ‘Between Classes’.”* Click **Generate Resolve timeline** and save a `.fcpxml` file.
-5. Open a new project in Resolve. Choose **File → Import → Timeline**, select the `.fcpxml`, and allow source media to import if prompted. Review the timeline on the **Edit** page and render it from **Deliver**.
+4. Choose **Cinematic** or write a prompt such as *“30-second cinematic reel, vertical 9:16, beat-synced cuts, title ‘Between Classes’.”* Click **Generate Resolve timeline** and save a **Resolve XML** (`.xml`) file.
+5. Open a new project in Resolve. Choose **File → Import → Timeline**, select the `.xml`, and allow source media to import if prompted. Review the timeline on the **Edit** page and render it from **Deliver**.
 
 For a 30-second reel, start with at least 40 seconds of distinct, usable footage and a soundtrack with a clear beat. AI Studio reports insufficient footage rather than repeating the same shots to fill time. Keep the generated `-music.wav` and source media at their original paths so the timeline can link to them.
 
@@ -19,7 +19,7 @@ For a 30-second reel, start with at least 40 seconds of distinct, usable footage
 | Footage analysis | Samples low-resolution frames to find scene cuts, motion peaks, sharp and well-exposed shots, frontal faces, and duplicates |
 | Creative direction | Supports **Cinematic**, **Travel**, **Aesthetic**, **High Energy** and **Custom**. The rule-based prompt handles duration, pacing, aspect ratio, beat alignment and timeline title. Optional local CLIP helps match subjects. |
 | Sequencing | Ranks and trims source moments, varies pacing across the edit, and aligns eligible cuts with detected music onsets |
-| Resolve handoff | Exports a frame-aligned FCPXML timeline with the source clips, stills and a separate 48 kHz PCM soundtrack. The soundtrack is trimmed or looped to fit. |
+| Resolve handoff | Exports frame-aligned Resolve XML with the source clips, stills and a separate 48 kHz PCM soundtrack. FCPXML is also available. The soundtrack is trimmed or looped to fit. |
 
 The default export is **30 seconds at 30 fps in 1080 × 1920**. The first interchange supports straight cuts. Apply grading, effects, reframing, titles and retiming in Resolve. Resolving a prompt into a cut is automatic. Opening the file and starting the Resolve Free render are manual steps.
 
@@ -28,9 +28,9 @@ The default export is **30 seconds at 30 fps in 1080 × 1920**. The first interc
 From the repository root in PowerShell:
 
 ```powershell
-.\.venv\Scripts\python.exe -m ai_studio resolve ".\Footage" --music ".\Music\beat.wav" --output ".\Campus.fcpxml" --project ".\Campus.studio.json" --prompt "30-second cinematic reel, vertical, beat synced"
+.\.venv\Scripts\python.exe -m ai_studio resolve ".\Footage" --music ".\Music\beat.wav" --output ".\Campus.xml" --project ".\Campus.studio.json" --prompt "30-second cinematic reel, vertical, beat synced"
 ```
 
-`resolve` accepts individual media files or folders. Use `--preset Travel`, `--preset Aesthetic` or `--preset "High Energy"` to change the default direction. Use `export-resolve INPUT.studio.json OUTPUT.fcpxml` to re-export a saved plan.
+`resolve` accepts individual media files or folders. Use `--preset Travel`, `--preset Aesthetic` or `--preset "High Energy"` to change the default direction. Use `export-resolve INPUT.studio.json OUTPUT.xml` to re-export a saved plan.
 
 See the [Resolve import and validation guide](docs/RESOLVE.md), [roadmap](docs/ROADMAP.md), [architecture](docs/ARCHITECTURE.md), [troubleshooting](docs/TROUBLESHOOTING.md), and [optional model setup](docs/THIRD_PARTY.md).

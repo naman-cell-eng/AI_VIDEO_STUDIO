@@ -173,3 +173,47 @@ def test_legacy_project_reuses_cuts_without_standalone_settings(tmp_path):
     project = load_project(path)
     assert [(shot.clip.start, shot.frames) for shot in project.placements()] == [(1, 60)]
     assert project.export.dimensions() == (1920, 1080)
+
+
+def test_compatibility_export_reuses_cut_and_music_without_filenames_colliding(tools, tmp_path):
+    source = _clip(tools, tmp_path / "Campus & corridor #4.mp4", "testsrc2=s=320x180:r=30000/1001", "30000/1001",
+                   timecode="01:00:00;00")
+    still = tmp_path / "Train station.png"
+    music = tmp_path / "Beat.wav"
+    Image.new("RGB", (400, 320), (231, 135, 87)).save(still)
+    _pulse_track(music)
+    video, photo = [tools.probe(path) for path in (source, still)]
+    project = Project(name="Campus", assets=[video, photo], music=str(music),
+                      clips=[Clip(video.path, .6, 2), Clip(photo.path, 0, 3), Clip(video.path, 2.7, 1)],
+                      keep_source_audio=True)
+    modern = export_resolve(project, tmp_path / "Campus.fcpxml", tools)
+    result = export_resolve(project, tmp_path / "Campus.xml", tools)
+    assert modern.frames == result.frames == 180
+    assert modern.soundtrack.is_file() and result.soundtrack.is_file()
+    assert modern.soundtrack != result.soundtrack
+    assert tools.probe(result.soundtrack).duration == 6
+    root = ET.parse(result.path).getroot()
+    assert root.tag == "xmeml" and root.get("version") == "5"
+    seq = root.find("sequence")
+    assert seq.findtext("duration") == "180"
+    assert seq.findtext("media/video/format/samplecharacteristics/width") == "1080"
+    assert seq.findtext("media/video/format/samplecharacteristics/height") == "1920"
+    pictures = seq.findall("media/video/track/clipitem")
+    assert len(pictures) == 3
+    assert [int(clip.findtext("start")) for clip in pictures] == [0, 60, 150]
+    assert [int(clip.findtext("end")) for clip in pictures] == [60, 150, 180]
+    first, second, third = pictures
+    assert first.findtext("in") == "18"
+    assert first.findtext("out") == "78"
+    assert first.findtext("rate/ntsc") == "TRUE"
+    assert first.findtext("file/timecode/frame") == "107892"
+    assert first.findtext("file/pathurl").endswith("/Campus%20%26%20corridor%20%234.mp4")
+    assert second.findtext("stillframe") == "TRUE"
+    assert third.find("file").get("id") == first.find("file").get("id")
+    assert third.find("file/pathurl") is None
+    assert first.findtext("link/mediatype") == "video"
+    channels = seq.findall("media/audio/track")
+    assert len(channels) == 4
+    assert [t.findtext("clipitem/sourcetrack/trackindex") for t in channels[:2]] == ["1", "2"]
+    assert [t.findtext("clipitem/end") for t in channels[:2]] == ["180", "180"]
+    assert all(len(track.findall("clipitem")) == 2 for track in channels[2:])
