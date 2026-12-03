@@ -207,11 +207,14 @@ class StudioWindow(QMainWindow):
         self.resolution = _choices(RESOLUTIONS)
         self.fps = _choices(FRAME_RATES)
         self.keep_source_audio = QCheckBox("Keep camera audio under the soundtrack")
+        self.compatible_media = QCheckBox("Prepare compatible media for Resolve")
+        self.compatible_media.setToolTip("Create separate H.264 or PNG copies for selected sources that need conversion.")
         form = QFormLayout()
         for title, widget in (("Preset", self.preset), ("Duration", self.target), ("Timeline name", self.title),
                               ("Aspect ratio", self.ratio), ("Short edge", self.resolution), ("FPS", self.fps)):
             form.addRow(title, widget)
         form.addRow(self.keep_source_audio)
+        form.addRow(self.compatible_media)
         layout.addLayout(form)
         self.export_summary = _label("")
         layout.addWidget(self.export_summary)
@@ -231,6 +234,7 @@ class StudioWindow(QMainWindow):
         self.subtitles.textChanged.connect(self._changed)
         self.target.valueChanged.connect(self._changed)
         self.keep_source_audio.toggled.connect(self._changed)
+        self.compatible_media.toggled.connect(self._changed)
         for widget in (self.preset, self.ratio, self.resolution, self.fps):
             widget.currentIndexChanged.connect(self._changed)
         return frame
@@ -259,6 +263,7 @@ class StudioWindow(QMainWindow):
         self.vision.setText(project.vision_model)
         self.subtitles.setText(project.subtitle_model)
         self.keep_source_audio.setChecked(project.keep_source_audio)
+        self.compatible_media.setChecked(project.prepare_media)
         for widget, value in ((self.preset, project.preset), (self.ratio, project.export.ratio),
                               (self.resolution, project.export.resolution), (self.fps, project.export.fps)):
             widget.setCurrentIndex(max(0, widget.findData(value)))
@@ -283,6 +288,7 @@ class StudioWindow(QMainWindow):
         project.vision_model = self.vision.text().strip()
         project.subtitle_model = self.subtitles.text().strip()
         project.keep_source_audio = self.keep_source_audio.isChecked()
+        project.prepare_media = self.compatible_media.isChecked()
         return project
 
     def _changed(self, *args) -> None:
@@ -582,7 +588,7 @@ class StudioWindow(QMainWindow):
             suffix = " Subtitle file saved." if result.captions else ""
             self.message.setText(f"Saved {result.path.name} · {result.frames / result.fps:.2f}s · "
                                  "In Resolve, choose File → Import → Timeline." + suffix)
-            paths = [str(path) for path in (result.path, result.soundtrack, result.captions) if path]
+            paths = [str(path) for path in (result.path, result.soundtrack, result.captions, result.media_folder) if path]
             self.message.setToolTip("\n".join([*paths, *result.notes]))
 
         self._start("Preparing Resolve edit", work, complete)

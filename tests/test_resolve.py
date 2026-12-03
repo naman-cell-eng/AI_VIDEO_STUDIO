@@ -295,3 +295,47 @@ def test_missing_optional_caption_model_still_exports_timeline(tools, tmp_path):
     assert result.path.is_file()
     assert result.captions is None
     assert "Subtitles skipped" in " ".join(result.notes)
+
+
+def test_prepared_media_preserves_continuity_and_originals(tools, tmp_path):
+    from ai_studio.resolve_diagnostics import check_timeline
+
+    footage = tmp_path / "Incompatible input.mkv"
+    tools.capture(tools.command("-filter_threads", "1", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=8",
+                                "-c:v", "ffv1", "-threads", "2", str(footage)), timeout=35)
+    photo = tmp_path / "Photo needing conversion.webp"
+    Image.new("RGB", (240, 320), (120, 60, 220)).save(photo)
+    supported = _clip(tools, tmp_path / "Supported original.mp4", "testsrc2=s=320x180:r=30", "30")
+    assets = [tools.probe(path) for path in (footage, photo, supported)]
+    track = [Clip(assets[0].path, 3.4, 1.5), Clip(assets[1].path, 0, 1.0),
+             Clip(assets[0].path, 5.4, .8), Clip(assets[2].path, .2, 1.2)]
+    project = Project(name="Compatibility", assets=assets, clips=track, prepare_media=True)
+    hashes = {path: hashlib.sha256(path.read_bytes()).digest() for path in (footage, photo, supported)}
+
+    output = tmp_path / "Prepared.xml"
+    result = export_resolve(project, output, tools)
+    assert result.media_folder == tmp_path / "Prepared-resolve-media"
+    copies = sorted(result.media_folder.iterdir())
+    assert [path.name for path in copies] == ["Media-001.mp4", "Media-002.png"]
+    derivative = tools.probe(copies[0])
+    assert (derivative.video_codec, derivative.pixel_format, derivative.fps) == ("h264", "yuv420p", 30)
+    assert derivative.duration == pytest.approx(4.8, abs=.035)
+    check = check_timeline(output)
+    assert check.duration == Fraction(9, 2)
+    assert check.pictures == 4
+    assert set(check.files) == {*copies, supported}
+    assert not check.problems
+    clips = ET.parse(output).findall(".//video/track/clipitem")
+    assert [int(clip.findtext("start")) for clip in clips] == [0, 45, 75, 99]
+    assert int(clips[0].findtext("in")) == 30
+    assert int(clips[2].findtext("in")) == 90
+    assert all(hashlib.sha256(path.read_bytes()).digest() == digest for path, digest in hashes.items())
+
+    occupied = tmp_path / "Occupied-resolve-media"
+    occupied.mkdir()
+    existing = occupied / "user notes.txt"
+    existing.write_text("Keep me", encoding="utf-8")
+    with pytest.raises(StudioError, match="already exists"):
+        export_resolve(project, tmp_path / "Occupied.xml", tools)
+    assert existing.read_text(encoding="utf-8") == "Keep me"
+    assert not (tmp_path / "Occupied.xml").exists()

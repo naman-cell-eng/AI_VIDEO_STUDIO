@@ -49,7 +49,7 @@ def _new_project(args: argparse.Namespace, tools: MediaTools) -> Project:
         preset=args.preset, target=args.duration, export=Export(args.ratio, args.resolution, args.fps),
         vision_model=str(args.vision_model.resolve()) if args.vision_model else "",
         subtitle_model=str(args.subtitle_model.resolve()) if args.subtitle_model else "",
-        keep_source_audio=args.keep_source_audio,
+        keep_source_audio=args.keep_source_audio, prepare_media=args.prepare_media,
     )
 
 
@@ -78,11 +78,13 @@ def parser() -> argparse.ArgumentParser:
     resolve.add_argument("--output", type=Path, required=True, help="Destination .xml or .fcpxml timeline.")
     resolve.add_argument("--project", type=Path, help="Optionally save the AI Studio source list and plan.")
     resolve.add_argument("--keep-source-audio", action="store_true")
+    resolve.add_argument("--prepare-media", action="store_true", help="Prepare compatible copies of selected sources.")
     resolve.add_argument("--quiet", action="store_true")
     interchange = commands.add_parser("export-resolve", help="Export the cuts from a saved AI Studio plan.")
     interchange.add_argument("project", type=Path)
     interchange.add_argument("output", type=Path)
     interchange.add_argument("--keep-source-audio", action=argparse.BooleanOptionalAction, default=None)
+    interchange.add_argument("--prepare-media", action=argparse.BooleanOptionalAction, default=None)
     interchange.add_argument("--quiet", action="store_true")
     return root
 
@@ -115,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
                 save_project(project, args.project)
         else:
             project = load_project(args.project)
+            if args.prepare_media is not None:
+                project.prepare_media = args.prepare_media
             result = export_resolve(project, args.output, tools, keep_source_audio=args.keep_source_audio,
                                     progress=report)
         for note in [*project.notes, *result.notes]:
@@ -124,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Soundtrack: {result.soundtrack}")
         if result.captions:
             print(f"Subtitles: {result.captions}")
+        if result.media_folder:
+            print(f"Prepared media: {result.media_folder}")
         return 0
     except (StudioError, OSError) as exc:
         print(f"AI Studio: {exc}", file=sys.stderr)

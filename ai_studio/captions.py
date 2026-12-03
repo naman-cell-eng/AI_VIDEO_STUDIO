@@ -10,6 +10,8 @@ from textwrap import fill
 from threading import Event
 from typing import TYPE_CHECKING, Iterable
 
+import numpy as np
+
 from .media import MediaTools, Progress, check_cancel, number
 from .project import Cancelled, StudioError
 
@@ -55,8 +57,10 @@ def speech_audio(cuts: list[ResolveCut], fps: int, output: Path, tools: MediaToo
 def transcribe(model_path: Path, audio: Path, cancel: Event | None) -> Iterable[Caption]:
     directory = model_path.expanduser().resolve()
     required = ("config.json", "model.bin", "tokenizer.json")
-    if not all((directory / name).is_file() for name in required):
-        raise StudioError("Select a local Faster-Whisper model folder with config.json, model.bin and tokenizer.json.")
+    has_vocabulary = any((directory / name).is_file() for name in ("vocabulary.txt", "vocabulary.json"))
+    if not has_vocabulary or not all((directory / name).is_file() for name in required):
+        raise StudioError("Select a complete Faster-Whisper folder with config.json, model.bin, tokenizer.json "
+                          "and its vocabulary file.")
     try:
         from faster_whisper import WhisperModel
     except (ImportError, OSError) as exc:
@@ -65,7 +69,12 @@ def transcribe(model_path: Path, audio: Path, cancel: Event | None) -> Iterable[
     try:
         model = WhisperModel(str(directory), device="cpu", compute_type="int8", cpu_threads=4,
                              local_files_only=True)
-        segments, _ = model.transcribe(str(audio), beam_size=1, vad_filter=True)
+        # The assembled file is already 16 kHz mono PCM. Passing samples avoids
+        # decoding the same signal again through the model's optional PyAV API.
+        with wave.open(str(audio), "rb") as handle:
+            samples = np.frombuffer(handle.readframes(handle.getnframes()), dtype="<i2")
+        waveform = samples.astype(np.float32) / 32768
+        segments, _ = model.transcribe(waveform, beam_size=1, vad_filter=True)
         for segment in segments:
             check_cancel(cancel)
             yield Caption(segment.start, segment.end, segment.text)

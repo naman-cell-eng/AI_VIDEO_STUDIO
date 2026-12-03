@@ -5,6 +5,7 @@
 - Added a self-contained 30-second Resolve test reel and XML/media path diagnostics to the desktop and CLI.
 - Added Documentary, Emotional and Luxury presets with distinct shot ranking and pacing.
 - Added optional local Faster-Whisper transcription and a synchronized SRT export for Resolve.
+- Added optional compatible SDR source conversion with time-mapped trimming and protected originals.
 
 ## 0.2.1
 

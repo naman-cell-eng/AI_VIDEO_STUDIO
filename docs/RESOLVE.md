@@ -39,6 +39,8 @@ Both actions are also available from PowerShell:
 
 Generate the test on the computer where you will import it. Keep the folder in place during the check because the XML uses local absolute media paths.
 
+The compatible-media option selects SDR sources that fall outside the conservative 8-bit H.264 MP4 or JPEG/PNG set. It creates separate copies at the timeline frame rate for video and bounds the long edge at 1920 pixels. It retains approximately one second of available media at either end of the selected range. Original absolute references are retained in the editable AI Studio plan.
+
 ## What transfers
 
 - Timeline dimensions, frame rate, duration, source file references, in-points and straight cuts.

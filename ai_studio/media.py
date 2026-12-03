@@ -201,7 +201,8 @@ class MediaTools:
             hdr = video.get("color_transfer") in ("smpte2084", "arib-std-b67")
             return Asset(str(filename), kind, duration if kind == "video" else 0,
                          width, height, float(frame_rate), video["index"], audio_index, hdr,
-                         str(frame_rate), timecode, audio_channels, audio_rate)
+                         str(frame_rate), timecode, audio_channels, audio_rate,
+                         video.get("codec_name", ""), video.get("pix_fmt", ""))
         if audio:
             return Asset(str(filename), "audio", _positive(audio.get("duration"),
                          _positive(container.get("duration"))), audio_index=audio_index,

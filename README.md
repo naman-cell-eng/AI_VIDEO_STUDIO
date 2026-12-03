@@ -23,6 +23,10 @@ For a 30-second reel, start with at least 40 seconds of distinct, usable footage
 
 The default export is **30 seconds at 30 fps in 1080 × 1920**. The first interchange supports straight cuts. Apply grading, effects, reframing, titles and retiming in Resolve. Resolving a prompt into a cut is automatic. Opening the file and starting the Resolve Free render are manual steps.
 
+## Media that Resolve cannot decode
+
+Enable **Prepare compatible media for Resolve** before exporting, or use `--prepare-media` in the CLI. AI Studio creates H.264 MP4 or PNG copies of selected sources that need conversion. It keeps already-compatible footage linked to its originals and retains short editing handles around the converted cuts. Keep the generated media folder beside the timeline. HDR sources stay linked to their originals for color management in Resolve.
+
 ## Optional local subtitles
 
 Choose a local Faster-Whisper model folder for a synchronized `.srt` from the source speech. Keep camera audio enabled if the speech should be audible under your soundtrack. Import the SRT into a subtitle track in Resolve. [Setup and model options](docs/THIRD_PARTY.md)

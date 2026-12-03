@@ -19,3 +19,5 @@ models/
 exports/
 .studio-cache/
 *.fcpxml
+*-resolve-media/
+*-fcpxml-media/

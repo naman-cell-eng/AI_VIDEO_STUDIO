@@ -16,6 +16,7 @@ from .director import generate
 from .media import MediaTools, Progress, check_cancel, number, quiet_progress
 from .project import Asset, Cancelled, PlacedClip, Project, StudioError, ensure_separate, publish_new
 from .resolve_legacy import legacy_xml
+from .resolve_media import prepare_media, publish_media
 
 RESOLVE_FORMATS = (".xml", ".fcpxml")
 
@@ -29,6 +30,7 @@ class ResolveExport:
     shots: int
     notes: tuple[str, ...]
     captions: Path | None = None
+    media_folder: Path | None = None
 
 
 
@@ -104,7 +106,8 @@ def _picture(resources: ET.Element, asset: Asset, key: str, rate: Fraction) -> N
     ET.SubElement(source, "media-rep", kind="original-media", src=Path(asset.path).resolve().as_uri())
 
 
-def _compile_cuts(shots: list[PlacedClip], sources: dict[str, Asset], fps: int) -> list[ResolveCut]:
+def _compile_cuts(shots: list[PlacedClip], sources: dict[str, Asset], fps: int,
+                  offsets: dict[str, Fraction] | None = None) -> list[ResolveCut]:
     # A legacy transition becomes a straight cut at the midpoint of the overlap.
     boundaries = [shot.start_frame + shot.incoming // 2 for shot in shots]
     boundaries.append(shots[-1].start_frame + shots[-1].frames)
@@ -116,6 +119,8 @@ def _compile_cuts(shots: list[PlacedClip], sources: dict[str, Asset], fps: int) 
         wanted = Fraction(str(shot.clip.start))
         if asset.kind == "video":
             wanted += Fraction(offset - shot.start_frame, fps)
+            if offsets is not None:
+                wanted -= offsets.get(shot.asset.path, Fraction(0))
         rate = _rate(asset, fps)
         origin = _timecode_origin(asset.timecode, rate) if asset.kind == "video" else Fraction(0)
         start = _source_start(asset, wanted, Fraction(frames, fps), rate)
@@ -210,16 +215,27 @@ def export_resolve(project: Project, output: Path, tools: MediaTools, *, keep_so
             raise StudioError(f"The source type changed for {asset.name}. Replan with the current media.")
         sources[shot.asset.path] = asset
     fps = project.export.fps
-    cuts = _compile_cuts(shots, sources, fps)
-    frames = cuts[-1].offset + cuts[-1].frames
-    if suffix == ".xml":
-        root = legacy_xml(project, cuts, soundtrack, keep_source_audio)
-    else:
-        root = _document(project, cuts, soundtrack, keep_source_audio)
+    original_cuts = _compile_cuts(shots, sources, fps)
+    frames = original_cuts[-1].offset + original_cuts[-1].frames
     duration = frames / fps
+    media_suffix = "-resolve-media" if suffix == ".xml" else "-fcpxml-media"
+    media_folder = output.with_name(output.stem + media_suffix)
+    media_staged: tuple[Path, ...] = ()
     try:
         with tempfile.TemporaryDirectory(prefix=".studio-resolve-", dir=output.parent) as folder:
             work = Path(folder)
+            cuts = original_cuts
+            if project.prepare_media:
+                prepared = prepare_media(sources, cuts, fps, work / "media", media_folder, tools,
+                                         lambda ratio, label: progress(.55 * ratio, label), cancel)
+                notes.extend(prepared.notes)
+                media_staged = prepared.files
+                if media_staged:
+                    cuts = _compile_cuts(shots, prepared.sources, fps, prepared.offsets)
+            if suffix == ".xml":
+                root = legacy_xml(project, cuts, soundtrack, keep_source_audio)
+            else:
+                root = _document(project, cuts, soundtrack, keep_source_audio)
             xml = work / output.name
             ET.indent(root)
             doctype = f"<!DOCTYPE {root.tag}>\n".encode("ascii")
@@ -241,14 +257,15 @@ def export_resolve(project: Project, output: Path, tools: MediaTools, *, keep_so
                            f"afade=t=out:st={number(duration - fade)}:d={number(fade)}",
                     "-c:a", "pcm_s16le", str(audio),
                 ]
-                progress(.15, "Preparing Resolve soundtrack")
+                music_progress = .56 if media_staged else .15
+                progress(music_progress, "Preparing Resolve soundtrack")
                 tools.render_command(args, work, duration,
-                                     lambda ratio, status: progress(.15 + ratio * .75, status),
+                                     lambda ratio, status: progress(music_progress + ratio * (.90 - music_progress), status),
                                      "Preparing Resolve soundtrack", cancel)
             caption_file = None
             if captions:
                 try:
-                    caption_file, note = prepare_captions(cuts, fps, tools, project.subtitle_model,
+                    caption_file, note = prepare_captions(original_cuts, fps, tools, project.subtitle_model,
                                                           work, progress, cancel)
                     notes.append(note)
                 except Cancelled:
@@ -258,21 +275,25 @@ def export_resolve(project: Project, output: Path, tools: MediaTools, *, keep_so
             check_cancel(cancel)
             sidecars = [(audio, soundtrack), (caption_file, captions)]
             published = []
+            published_media = []
             try:
+                published_media = publish_media(media_staged, media_folder)
                 for staged, target in sidecars:
                     if staged is not None and target is not None:
                         publish_new(staged, target)
                         published.append(target)
                 publish_new(xml, output)
             except (OSError, StudioError):
-                for path in published:
+                for path in [*published, *published_media]:
                     path.unlink(missing_ok=True)
+                if published_media:
+                    media_folder.rmdir()
                 raise
     except OSError as exc:
         raise StudioError(f"Could not write the Resolve export: {exc}") from exc
     progress(1.0, f"Exported {len(shots)} shots for Resolve")
     return ResolveExport(output, soundtrack, frames, fps, len(shots), tuple(notes),
-                         captions if caption_file is not None else None)
+                         captions if caption_file is not None else None, media_folder if media_staged else None)
 
 def prepare_resolve(project: Project, output: Path, tools: MediaTools, *,
                     progress: Progress = quiet_progress, cancel: Event | None = None

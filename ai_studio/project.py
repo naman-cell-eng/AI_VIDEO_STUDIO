@@ -38,6 +38,8 @@ class Asset:
     timecode: str = ""
     audio_channels: int = 0
     audio_rate: int = 0
+    video_codec: str = ""
+    pixel_format: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.path, str) or not self.path or self.kind not in ("image", "video", "audio"):
@@ -107,6 +109,7 @@ class Project:
     title: str = ""
     music_volume: float = 0.32
     keep_source_audio: bool = False
+    prepare_media: bool = False
     vision_model: str = ""
     subtitle_model: str = ""
     notes: list[str] = field(default_factory=list)
