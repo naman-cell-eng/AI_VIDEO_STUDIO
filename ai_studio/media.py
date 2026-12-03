@@ -169,8 +169,8 @@ class MediaTools:
                       and not s.get("disposition", {}).get("attached_pic")), None)
         audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
         audio_index = audio["index"] if audio else -1
-        audio_channels = int(audio.get("channels") or 0) if audio else 0
-        audio_rate = int(audio.get("sample_rate") or 0) if audio else 0
+        audio_channels = int(_positive(audio.get("channels"))) if audio else 0
+        audio_rate = int(_positive(audio.get("sample_rate"))) if audio else 0
         if video and suffix not in AUDIO:
             width, height = video.get("width", 0), video.get("height", 0)
             sar = video.get("sample_aspect_ratio", "1:1").replace(":", "/")

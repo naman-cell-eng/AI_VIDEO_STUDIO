@@ -216,12 +216,9 @@ class StudioWindow(QMainWindow):
         self.export_summary = _label("")
         layout.addWidget(self.export_summary)
 
-        row = QHBoxLayout()
-        self.vision = QLineEdit()
-        self.vision.setPlaceholderText("Optional local CLIP model folder")
-        row.addWidget(self.vision, 1)
-        row.addWidget(_button("Choose folder…", self._choose_vision))
-        layout.addLayout(row)
+        self.vision = self._model_field(layout, "Optional local CLIP model", "Choose CLIP folder")
+        self.subtitles = self._model_field(layout, "Optional local Whisper model for subtitles",
+                                           "Choose Whisper folder")
 
         self.notes = QTextEdit()
         self.notes.setReadOnly(True)
@@ -231,16 +228,27 @@ class StudioWindow(QMainWindow):
         self.prompt.textChanged.connect(self._changed)
         self.title.textChanged.connect(self._changed)
         self.vision.textChanged.connect(self._changed)
+        self.subtitles.textChanged.connect(self._changed)
         self.target.valueChanged.connect(self._changed)
         self.keep_source_audio.toggled.connect(self._changed)
         for widget in (self.preset, self.ratio, self.resolution, self.fps):
             widget.currentIndexChanged.connect(self._changed)
         return frame
 
-    def _choose_vision(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "Choose local CLIP model")
-        if path:
-            self.vision.setText(path)
+    def _model_field(self, layout: QVBoxLayout, hint: str, title: str) -> QLineEdit:
+        field = QLineEdit()
+        field.setPlaceholderText(hint)
+
+        def choose() -> None:
+            path = QFileDialog.getExistingDirectory(self, title)
+            if path:
+                field.setText(path)
+
+        row = QHBoxLayout()
+        row.addWidget(field, 1)
+        row.addWidget(_button(title + "…", choose))
+        layout.addLayout(row)
+        return field
 
     def _load_options(self) -> None:
         self._loading = True
@@ -249,6 +257,7 @@ class StudioWindow(QMainWindow):
         self.title.setText(project.title)
         self.target.setValue(project.target)
         self.vision.setText(project.vision_model)
+        self.subtitles.setText(project.subtitle_model)
         self.keep_source_audio.setChecked(project.keep_source_audio)
         for widget, value in ((self.preset, project.preset), (self.ratio, project.export.ratio),
                               (self.resolution, project.export.resolution), (self.fps, project.export.fps)):
@@ -272,6 +281,7 @@ class StudioWindow(QMainWindow):
         project.target = self.target.value()
         project.export = self._output_settings()
         project.vision_model = self.vision.text().strip()
+        project.subtitle_model = self.subtitles.text().strip()
         project.keep_source_audio = self.keep_source_audio.isChecked()
         return project
 
@@ -569,9 +579,11 @@ class StudioWindow(QMainWindow):
             if plan:
                 self._apply_plan(edit)
             self.settings.setValue("export_directory", str(result.path.parent))
+            suffix = " Subtitle file saved." if result.captions else ""
             self.message.setText(f"Saved {result.path.name} · {result.frames / result.fps:.2f}s · "
-                                 "In Resolve, choose File → Import → Timeline.")
-            self.message.setToolTip("\n".join([str(result.path), *result.notes]))
+                                 "In Resolve, choose File → Import → Timeline." + suffix)
+            paths = [str(path) for path in (result.path, result.soundtrack, result.captions) if path]
+            self.message.setToolTip("\n".join([*paths, *result.notes]))
 
         self._start("Preparing Resolve edit", work, complete)
 

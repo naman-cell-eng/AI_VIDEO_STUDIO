@@ -108,6 +108,7 @@ class Project:
     music_volume: float = 0.32
     keep_source_audio: bool = False
     vision_model: str = ""
+    subtitle_model: str = ""
     notes: list[str] = field(default_factory=list)
 
     def validate_options(self) -> None:
@@ -155,7 +156,7 @@ def from_dict(data: dict) -> Project:
     payload = dict(data)
     payload["assets"] = [Asset(**item) for item in payload.get("assets", [])]
     # Resolve plans can reuse media and cuts from earlier AI Studio projects.
-    for key in ("framing", "source_volume", "duck_music", "normalize", "lut", "subtitle_model"):
+    for key in ("framing", "source_volume", "duck_music", "normalize", "lut"):
         payload.pop(key, None)
     clips = []
     for item in payload.get("clips", []):

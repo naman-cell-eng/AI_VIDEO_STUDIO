@@ -17,11 +17,15 @@ For a 30-second reel, start with at least 40 seconds of distinct, usable footage
 | Step | What it does |
 | --- | --- |
 | Footage analysis | Samples low-resolution frames to find scene cuts, motion peaks, sharp and well-exposed shots, frontal faces, and duplicates |
-| Creative direction | Supports **Cinematic**, **Travel**, **Aesthetic**, **High Energy** and **Custom**. The rule-based prompt handles duration, pacing, aspect ratio, beat alignment and timeline title. Optional local CLIP helps match subjects. |
+| Creative direction | Supports **Cinematic**, **Travel**, **Aesthetic**, **High Energy**, **Emotional**, **Luxury**, **Documentary** and **Custom**. The rule-based prompt handles duration, pacing, aspect ratio, beat alignment and timeline title. Optional local CLIP helps match subjects. |
 | Sequencing | Ranks and trims source moments, varies pacing across the edit, and aligns eligible cuts with detected music onsets |
 | Resolve handoff | Exports frame-aligned Resolve XML with the source clips, stills and a separate 48 kHz PCM soundtrack. FCPXML is also available. The soundtrack is trimmed or looped to fit. |
 
 The default export is **30 seconds at 30 fps in 1080 × 1920**. The first interchange supports straight cuts. Apply grading, effects, reframing, titles and retiming in Resolve. Resolving a prompt into a cut is automatic. Opening the file and starting the Resolve Free render are manual steps.
+
+## Optional local subtitles
+
+Choose a local Faster-Whisper model folder for a synchronized `.srt` from the source speech. Keep camera audio enabled if the speech should be audible under your soundtrack. Import the SRT into a subtitle track in Resolve. [Setup and model options](docs/THIRD_PARTY.md)
 
 ## Command line
 

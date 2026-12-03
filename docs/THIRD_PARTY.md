@@ -22,3 +22,12 @@
 3. Choose the folder in AI Studio or use `--vision-model PATH`. CLIP runs on the CPU and uses local-only loading. Review the checkpoint's own model card and license before using it.
 
 Transformers uses [Apache 2.0](https://github.com/huggingface/transformers/blob/main/LICENSE). PyTorch uses a [BSD-style license with notices](https://github.com/pytorch/pytorch/blob/main/LICENSE).
+
+## Optional local subtitles
+
+1. Install the captions extra inside the project environment with `python -m pip install -e ".[captions]"`.
+2. Download a small CTranslate2 Faster-Whisper checkpoint into a local folder. [Tiny English](https://huggingface.co/Systran/faster-whisper-tiny.en) suits English footage. [Tiny multilingual](https://huggingface.co/Systran/faster-whisper-tiny) supports more languages. Keep `config.json`, `model.bin` and `tokenizer.json` together.
+3. Choose the folder in AI Studio or pass `--subtitle-model PATH`. AI Studio transcribes the selected camera audio on the edited timeline. The soundtrack is excluded from transcription. Processing uses CPU INT8 and local files.
+4. In Resolve, import the generated `.srt` into the Media Pool with **Import Subtitle** and add it at the beginning of a subtitle track. [Blackmagic's subtitle import guide](https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_15_New_Features_Guide.pdf#page=44)
+
+[Faster-Whisper](https://github.com/SYSTRAN/faster-whisper) uses an MIT license. Model files have their own terms listed on the checkpoint's model card.

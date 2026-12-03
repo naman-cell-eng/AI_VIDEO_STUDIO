@@ -11,9 +11,10 @@ from threading import Event
 from xml.etree import ElementTree as ET
 
 from .audio import SOUNDTRACK_RATE
+from .captions import prepare_captions
 from .director import generate
 from .media import MediaTools, Progress, check_cancel, number, quiet_progress
-from .project import Asset, PlacedClip, Project, StudioError, ensure_separate, publish_new
+from .project import Asset, Cancelled, PlacedClip, Project, StudioError, ensure_separate, publish_new
 from .resolve_legacy import legacy_xml
 
 RESOLVE_FORMATS = (".xml", ".fcpxml")
@@ -27,6 +28,7 @@ class ResolveExport:
     fps: int
     shots: int
     notes: tuple[str, ...]
+    captions: Path | None = None
 
 
 
@@ -185,7 +187,17 @@ def export_resolve(project: Project, output: Path, tools: MediaTools, *, keep_so
         if soundtrack.exists() or soundtrack.is_symlink():
             raise StudioError(f"An export already exists at {soundtrack.name}. Choose a new timeline filename.")
 
+    captions = None
+    if project.subtitle_model:
+        caption_suffix = "-resolve-captions.srt" if suffix == ".xml" else "-captions.srt"
+        captions = output.with_name(output.stem + caption_suffix)
+        ensure_separate(captions, protected)
+        if captions.exists() or captions.is_symlink():
+            raise StudioError(f"An export already exists at {captions.name}. Choose a new timeline filename.")
+
     notes = []
+    if captions and soundtrack and not keep_source_audio:
+        notes.append("Enable camera audio if you want the captioned speech to be audible in Resolve.")
     if any(shot.incoming for shot in shots):
         notes.append("Overlapping transitions were converted to straight cuts at their midpoints.")
     sources = {}
@@ -233,21 +245,34 @@ def export_resolve(project: Project, output: Path, tools: MediaTools, *, keep_so
                 tools.render_command(args, work, duration,
                                      lambda ratio, status: progress(.15 + ratio * .75, status),
                                      "Preparing Resolve soundtrack", cancel)
+            caption_file = None
+            if captions:
+                try:
+                    caption_file, note = prepare_captions(cuts, fps, tools, project.subtitle_model,
+                                                          work, progress, cancel)
+                    notes.append(note)
+                except Cancelled:
+                    raise
+                except StudioError as exc:
+                    notes.append(f"Subtitles skipped: {exc}")
             check_cancel(cancel)
-            wrote_audio = False
+            sidecars = [(audio, soundtrack), (caption_file, captions)]
+            published = []
             try:
-                if soundtrack:
-                    publish_new(audio, soundtrack)
-                    wrote_audio = True
+                for staged, target in sidecars:
+                    if staged is not None and target is not None:
+                        publish_new(staged, target)
+                        published.append(target)
                 publish_new(xml, output)
             except (OSError, StudioError):
-                if wrote_audio:
-                    soundtrack.unlink(missing_ok=True)
+                for path in published:
+                    path.unlink(missing_ok=True)
                 raise
     except OSError as exc:
         raise StudioError(f"Could not write the Resolve export: {exc}") from exc
     progress(1.0, f"Exported {len(shots)} shots for Resolve")
-    return ResolveExport(output, soundtrack, frames, fps, len(shots), tuple(notes))
+    return ResolveExport(output, soundtrack, frames, fps, len(shots), tuple(notes),
+                         captions if caption_file is not None else None)
 
 def prepare_resolve(project: Project, output: Path, tools: MediaTools, *,
                     progress: Progress = quiet_progress, cancel: Event | None = None

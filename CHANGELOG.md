@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Added a self-contained 30-second Resolve test reel and XML/media path diagnostics to the desktop and CLI.
+- Added Documentary, Emotional and Luxury presets with distinct shot ranking and pacing.
+- Added optional local Faster-Whisper transcription and a synchronized SRT export for Resolve.
 
 ## 0.2.1
 

@@ -246,3 +246,52 @@ def test_diagnostics_reject_incomplete_xml(tmp_path, capsys):
     invalid.write_text("<fcpxml>", encoding="utf-8")
     assert main(["check-resolve", str(invalid)]) == 1
     assert "Cannot inspect" in capsys.readouterr().err
+
+
+def test_optional_subtitle_sidecar_is_synchronized_with_cut(tools, tmp_path, monkeypatch):
+    from ai_studio.captions import Caption, SPEECH_RATE
+
+    video = tmp_path / "Speech.mp4"
+    tools.capture(tools.command("-filter_threads", "1", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30",
+                                "-f", "lavfi", "-i", "sine=f=220:r=16000",
+                                "-t", "3", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-threads", "2",
+                                "-c:a", "aac", str(video)))
+    still = tmp_path / "Title card.png"
+    Image.new("RGB", (320, 180), (13, 30, 42)).save(still)
+    picture, photo = tools.probe(video), tools.probe(still)
+    project = Project(assets=[picture, photo], subtitle_model=str(tmp_path / "model"),
+                      clips=[Clip(photo.path, 0, .8), Clip(picture.path, .5, 1.5), Clip(photo.path, 0, .5)])
+
+    def stub(model_path, audio_path, cancel):
+        assert model_path.name == "model"
+        with wave.open(str(audio_path), "rb") as audio:
+            assert audio.getframerate() == SPEECH_RATE
+            assert audio.getnframes() == 44800
+            first = audio.readframes(12800)
+            speech = audio.readframes(24000)
+            ending = audio.readframes(8000)
+            assert not any(first) and any(speech) and not any(ending)
+        yield Caption(.8, 1.8, "   First line   ")
+        yield Caption(1.75, 2.95, "Second line")
+        yield Caption(3, 4, "Outside the timeline")
+
+    monkeypatch.setattr("ai_studio.captions.transcribe", stub)
+    result = export_resolve(project, tmp_path / "Speech reel.xml", tools)
+    assert result.captions
+    assert result.captions.read_text(encoding="utf-8") == (
+        "1\n00:00:00,800 --> 00:00:01,800\nFirst line\n\n"
+        "2\n00:00:01,800 --> 00:00:02,800\nSecond line\n\n"
+    )
+    assert "Generated 2 subtitle cues" in " ".join(result.notes)
+    assert result.path.is_file()
+
+
+def test_missing_optional_caption_model_still_exports_timeline(tools, tmp_path):
+    source = _clip(tools, tmp_path / "Clip.mp4", "testsrc2=s=320x180:r=30", "30")
+    asset = tools.probe(source)
+    project = Project(assets=[asset], clips=[Clip(asset.path, 0, 2)],
+                      subtitle_model=str(tmp_path / "missing-model"))
+    result = export_resolve(project, tmp_path / "without model.xml", tools)
+    assert result.path.is_file()
+    assert result.captions is None
+    assert "Subtitles skipped" in " ".join(result.notes)

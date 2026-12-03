@@ -30,6 +30,9 @@ STYLES = {
     "Cinematic": Style(3.6, .65, .20, .18, True, "arc", ("landscape", "portrait")),
     "Travel": Style(2.55, .60, .34, .03, True, "establish", ("landscape", "city", "architecture", "water", "nature")),
     "Aesthetic": Style(3.55, .48, -.12, .04, False, "calm", ("sunset", "food", "indoor")),
+    "Emotional": Style(4.1, .75, -.27, .56, False, "calm", ("people", "portrait", "sunset")),
+    "Luxury": Style(3.3, .40, -.23, -.12, False, "detail", ("product", "food", "architecture")),
+    "Documentary": Style(4.45, .65, .08, .50, False, "chronology", ("people", "portrait", "indoor")),
     "High Energy": Style(1.05, .18, .82, .02, True, "hook", ("sports", "people")),
     "Custom": Style(2.80, .50, .27, .12, True, "arc"),
 }
@@ -65,9 +68,10 @@ def interpret(prompt: str, preset: str, target: float) -> Brief:
     if preset == "Custom":
         for phrase, selected in (
             (r"high[- ]energy", "High Energy"), ("cinematic", "Cinematic"),
-            ("travel", "Travel"), ("aesthetic", "Aesthetic"),
+            ("documentary", "Documentary"), (r"luxury|product advertisement", "Luxury"),
+            ("emotional", "Emotional"), ("travel", "Travel"), ("aesthetic", "Aesthetic"),
         ):
-            if re.search(r"\b" + phrase + r"\b", text):
+            if re.search(r"\b(?:" + phrase + r")\b", text):
                 preset = selected
                 break
     style = STYLES[preset]
@@ -100,7 +104,7 @@ def interpret(prompt: str, preset: str, target: float) -> Brief:
 
 
 def _score(scene: Scene, style: Style, brief: Brief, ordinal: int, progress: float,
-           previous: Scene | None) -> float:
+           previous: Scene | None, order: dict[str, int]) -> float:
     score = scene.quality + style.motion * scene.motion + style.face * scene.face
     tags = set(scene.tags)
     score += .26 * len(tags.intersection(brief.tags)) + .09 * len(tags.intersection(style.tags))
@@ -119,6 +123,12 @@ def _score(scene: Scene, style: Style, brief: Brief, ordinal: int, progress: flo
             score += .28 * scene.motion
     elif style.sequence == "calm":
         score += .14 * (1 - scene.motion)
+    elif style.sequence == "detail":
+        score += .44 * scene.sharpness + .14 * (1 - scene.motion)
+    elif style.sequence == "chronology":
+        score -= .26 * order.get(scene.asset.path, 0) + .01 * scene.start
+        if previous and scene.asset.path == previous.asset.path and scene.start < previous.start:
+            score -= .65
     return score
 
 
@@ -151,6 +161,7 @@ def plan_shots(project: Project, brief: Brief, analysis: Analysis, beats: Beats,
                           f"Analysis found about {material_remaining / fps:.1f}s. Add footage or shorten the prompt.")
 
     clips = []
+    order = {asset.path: index for index, asset in enumerate(project.assets)}
     previous = None
     elapsed = 0
     while elapsed < target:
@@ -158,7 +169,7 @@ def plan_shots(project: Project, brief: Brief, analysis: Analysis, beats: Beats,
         index = len(clips)
         position = elapsed / target
         choice = max(range(len(available)),
-                     key=lambda i: _score(available[i][0], style, brief, index, position, previous))
+                     key=lambda i: _score(available[i][0], style, brief, index, position, previous, order))
         scene, source_limit = available.pop(choice)
         material_remaining -= source_limit
         remaining = target - elapsed
@@ -226,6 +237,8 @@ def generate(project: Project, tools: MediaTools, progress: Progress = quiet_pro
             result.notes.append(note)
     if brief.finishing_requested:
         result.notes.append("Apply the requested grade, transitions or retiming in Resolve after import.")
+    if re.search(r"\b(?:captions?|subtitles?)\b", result.prompt, re.I) and not result.subtitle_model:
+        result.notes.append("Select a local Whisper model if you want an automatic SRT subtitle file.")
     progress(.91, f"Planning a {brief.preset.lower()} edit")
     result.clips = plan_shots(result, brief, readings, beats, cancel)
     placed = result.placements()

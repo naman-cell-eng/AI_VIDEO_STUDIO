@@ -42,7 +42,7 @@ def test_prompt_and_preset_profiles():
     assert (brief.target, brief.preset, brief.ratio) == (30, "Cinematic", "9:16")
     assert brief.synchronize and brief.finishing_requested
     assert brief.title == "Sunset on the Ridge"
-    assert len(set(STYLES.values())) == len(PRESETS) == 5
+    assert len(set(STYLES.values())) == len(PRESETS) == 8
     assert not interpret("ignore the beat", "High Energy", 12).synchronize
     assert interpret("high-energy with rapid cuts", "Custom", 30).shot < STYLES["High Energy"].shot
 
@@ -141,3 +141,9 @@ def test_preset_pacing_and_curly_quoted_title():
     assert float(round(sum(clip.duration for clip in story), 5)) == 30
     assert float(round(sum(clip.duration for clip in fast), 5)) == 30
     assert story[0].asset != fast[0].asset
+
+
+def test_prompt_supports_documentary_luxury_and_emotional_presets():
+    assert interpret("documentary-style video with subtitles", "Custom", 30).preset == "Documentary"
+    assert interpret("make a product advertisement", "Custom", 30).preset == "Luxury"
+    assert interpret("emotional travel montage with gentle pacing", "Custom", 30).preset == "Emotional"

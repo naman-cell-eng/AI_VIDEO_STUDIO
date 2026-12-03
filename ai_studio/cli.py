@@ -48,6 +48,7 @@ def _new_project(args: argparse.Namespace, tools: MediaTools) -> Project:
         name=args.output.stem, assets=list(assets.values()), music=music, prompt=args.prompt,
         preset=args.preset, target=args.duration, export=Export(args.ratio, args.resolution, args.fps),
         vision_model=str(args.vision_model.resolve()) if args.vision_model else "",
+        subtitle_model=str(args.subtitle_model.resolve()) if args.subtitle_model else "",
         keep_source_audio=args.keep_source_audio,
     )
 
@@ -73,6 +74,7 @@ def parser() -> argparse.ArgumentParser:
     resolve.add_argument("--resolution", type=int, choices=RESOLUTIONS, default=1080)
     resolve.add_argument("--fps", type=int, choices=FRAME_RATES, default=30)
     resolve.add_argument("--vision-model", type=Path)
+    resolve.add_argument("--subtitle-model", type=Path, help="Optional local Faster-Whisper model folder.")
     resolve.add_argument("--output", type=Path, required=True, help="Destination .xml or .fcpxml timeline.")
     resolve.add_argument("--project", type=Path, help="Optionally save the AI Studio source list and plan.")
     resolve.add_argument("--keep-source-audio", action="store_true")
@@ -120,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{result.path} ({result.frames / result.fps:.3f}s · {result.shots} shots)")
         if result.soundtrack:
             print(f"Soundtrack: {result.soundtrack}")
+        if result.captions:
+            print(f"Subtitles: {result.captions}")
         return 0
     except (StudioError, OSError) as exc:
         print(f"AI Studio: {exc}", file=sys.stderr)
