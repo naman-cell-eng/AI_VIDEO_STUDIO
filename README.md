@@ -10,7 +10,7 @@ AI Studio analyzes local videos, images and music, then builds an editable rough
 4. Choose **Cinematic** or write a prompt such as *“30-second cinematic reel, vertical 9:16, beat-synced cuts, title ‘Between Classes’.”* Click **Generate Resolve timeline** and save a **Resolve XML** (`.xml`) file.
 5. Open a new project in Resolve. Choose **File → Import → Timeline**, select the `.xml`, and allow source media to import if prompted. Review the timeline on the **Edit** page and render it from **Deliver**.
 
-For a 30-second reel, start with at least 40 seconds of distinct, usable footage and a soundtrack with a clear beat. AI Studio reports insufficient footage rather than repeating the same shots to fill time. Keep the generated `-music.wav` and source media at their original paths so the timeline can link to them.
+For a 30-second reel, start with at least 40 seconds of distinct, usable footage and a soundtrack with a clear beat. AI Studio reports insufficient footage rather than repeating the same shots to fill time. Keep the generated `-resolve-music.wav` and source media at their original paths so the timeline can link to them.
 
 ## What AI Studio automates
 
@@ -40,5 +40,17 @@ From the repository root in PowerShell:
 ```
 
 `resolve` accepts individual media files or folders. Use `--preset Travel`, `--preset Aesthetic` or `--preset "High Energy"` to change the default direction. Use `export-resolve INPUT.studio.json OUTPUT.xml` to re-export a saved plan.
+
+### Optional MP4 delivery
+
+To render a review video locally from the same saved plan:
+
+```powershell
+.\.venv\Scripts\python.exe -m ai_studio export-mp4 ".\Campus.studio.json" ".\Campus-review.mp4" --encoder cpu
+```
+
+The command renders SDR H.264 with AAC audio when the plan contains a soundtrack or enabled camera audio. It uses the plan's dimensions, cut timing and soundtrack. Successful local transcription is added as a selectable MP4 subtitle track. Use `--look natural --transition cut` for an ungraded straight-cut file, or `--framing fit` to letterbox instead of center cropping. The `auto` look and transition use the saved preset and prompt. Use Resolve for HDR delivery and editable finishing.
+
+CPU encoding is the default. `--encoder auto` attempts an NVIDIA test encode and falls back to CPU if needed. `--encoder nvenc` requires a working NVIDIA encoder and reports a failure if it cannot use it. Analysis and local models use the CPU.
 
 See the [Resolve import and validation guide](docs/RESOLVE.md), [roadmap](docs/ROADMAP.md), [architecture](docs/ARCHITECTURE.md), [troubleshooting](docs/TROUBLESHOOTING.md), and [optional model setup](docs/THIRD_PARTY.md).

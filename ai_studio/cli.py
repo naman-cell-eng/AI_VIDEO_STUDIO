@@ -7,6 +7,7 @@ import logging
 import sys
 from pathlib import Path
 
+from .delivery import ENCODERS, FRAMING, LOOKS, TRANSITIONS, DeliveryOptions, render_mp4
 from .director import PRESETS
 from .media import MEDIA_EXTENSIONS, MediaTools
 from .project import FRAME_RATES, RATIOS, RESOLUTIONS, Export, Project, StudioError, load_project, save_project
@@ -61,6 +62,7 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("doctor", help="Check FFmpeg and FFprobe.")
     check = commands.add_parser("check-resolve", help="Check timeline structure and on-disk media references.")
     check.add_argument("timeline", type=Path)
+    check.add_argument("--probe", action="store_true", help="Inspect codecs and stream metadata with FFprobe.")
     demo = commands.add_parser("resolve-demo", help="Generate a 30-second Resolve import test with synthetic media.")
     demo.add_argument("directory", type=Path, help="New folder in an existing directory.")
     demo.add_argument("--quiet", action="store_true")
@@ -86,6 +88,15 @@ def parser() -> argparse.ArgumentParser:
     interchange.add_argument("--keep-source-audio", action=argparse.BooleanOptionalAction, default=None)
     interchange.add_argument("--prepare-media", action=argparse.BooleanOptionalAction, default=None)
     interchange.add_argument("--quiet", action="store_true")
+    delivery = commands.add_parser("export-mp4", help="Render a saved plan as a local SDR MP4.")
+    delivery.add_argument("project", type=Path)
+    delivery.add_argument("output", type=Path)
+    delivery.add_argument("--encoder", choices=ENCODERS, default=DeliveryOptions.encoder,
+                          help="CPU by default. Auto tests NVIDIA encoding and falls back to CPU.")
+    delivery.add_argument("--look", choices=("auto", *LOOKS), default=DeliveryOptions.look)
+    delivery.add_argument("--transition", choices=TRANSITIONS, default=DeliveryOptions.transition)
+    delivery.add_argument("--framing", choices=FRAMING, default=DeliveryOptions.framing)
+    delivery.add_argument("--quiet", action="store_true")
     return root
 
 
@@ -97,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
             from .desktop import main as desktop_main
             return desktop_main()
         if args.command == "check-resolve":
-            check = check_timeline(args.timeline)
+            check = check_timeline(args.timeline, tools=MediaTools() if args.probe else None)
             for line in check.lines():
                 print(line)
             return int(bool(check.problems))
@@ -110,6 +121,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "resolve-demo":
             demo = make_demo(args.directory, tools, progress=report)
             print(f"Import this timeline in Resolve: {demo.path}")
+            return 0
+        if args.command == "export-mp4":
+            project = load_project(args.project)
+            options = DeliveryOptions(encoder=args.encoder, look=args.look, transition=args.transition,
+                                      framing=args.framing)
+            delivery = render_mp4(project, args.output, tools, options, progress=report)
+            for note in delivery.notes:
+                print(note, file=sys.stderr)
+            print(f"{delivery.path} ({float(delivery.duration):.3f}s · {delivery.frames} frames · {delivery.encoder})")
             return 0
         if args.command == "resolve":
             project, result = prepare_resolve(_new_project(args, tools), args.output, tools, progress=report)

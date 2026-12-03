@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import shutil
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 from threading import Event
@@ -31,12 +31,14 @@ class TimelineCheck:
     pictures: int
     files: tuple[Path, ...]
     problems: tuple[str, ...]
+    media_details: tuple[str, ...] = ()
 
     def lines(self) -> tuple[str, ...]:
         return (
             f"{self.format} · {self.name} · {float(self.duration):.3f}s",
             f"{self.width} × {self.height} · {float(self.fps):g} fps · {self.pictures} picture clips",
             f"{len(self.files)} local media references",
+            *self.media_details,
             *self.problems,
         )
 
@@ -136,8 +138,8 @@ def _read_xmeml(root: ET.Element, problems: list[str]) -> TimelineCheck:
     )
 
 
-def check_timeline(path: Path) -> TimelineCheck:
-    """Check layout and on-disk references without starting a Resolve session."""
+def check_timeline(path: Path, *, tools: MediaTools | None = None) -> TimelineCheck:
+    """Check timeline metadata and referenced files, optionally probing media streams."""
     try:
         root = ET.parse(path).getroot()
         problems = []
@@ -149,9 +151,30 @@ def check_timeline(path: Path) -> TimelineCheck:
             raise ValueError(f"unexpected document element {root.tag!r}")
         if check.pictures == 0 or check.duration <= 0:
             raise ValueError("timeline has no picture cuts or has zero duration")
-        return check
     except (ET.ParseError, OSError, ValueError, TypeError, KeyError, ZeroDivisionError) as exc:
         raise StudioError(f"Cannot inspect {path.name}: {exc}") from exc
+    if tools is None:
+        return check
+
+    details = []
+    for media in check.files:
+        if not media.is_file():
+            continue
+        try:
+            asset = tools.probe(media)
+        except StudioError as exc:
+            problems.append(f"Cannot probe media: {media} — {exc}")
+            continue
+        if asset.kind == "audio":
+            description = f"{asset.audio_rate} Hz, {asset.audio_channels} channels, {asset.duration:.3f}s"
+        else:
+            description = f"{asset.video_codec}, {asset.pixel_format}, {asset.width} × {asset.height}"
+            if asset.kind == "video":
+                description += f", {asset.frame_rate} fps, {asset.duration:.3f}s"
+            if asset.hdr:
+                description += ", HDR"
+        details.append(f"{asset.kind.title()}: {media} — {description}")
+    return replace(check, problems=tuple(problems), media_details=tuple(details))
 
 
 def _click_track(path: Path) -> None:

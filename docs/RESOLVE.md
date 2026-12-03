@@ -34,10 +34,10 @@ Both actions are also available from PowerShell:
 
 ```powershell
 .\.venv\Scripts\python.exe -m ai_studio resolve-demo ".\ResolveTest"
-.\.venv\Scripts\python.exe -m ai_studio check-resolve ".\ResolveTest\Resolve import test.xml"
+.\.venv\Scripts\python.exe -m ai_studio check-resolve ".\ResolveTest\Resolve import test.xml" --probe
 ```
 
-Generate the test on the computer where you will import it. Keep the folder in place during the check because the XML uses local absolute media paths.
+Generate the test on the computer where you will import it. Keep the folder in place during the check because the XML uses local absolute media paths. Add `--probe` when collecting troubleshooting details. It lists the referenced video codecs, pixel formats, dimensions and frame rates, and reports audio rate, channel count and duration. It also surfaces files that exist but FFprobe cannot read.
 
 The compatible-media option selects SDR sources that fall outside the conservative 8-bit H.264 MP4 or JPEG/PNG set. It creates separate copies at the timeline frame rate for video and bounds the long edge at 1920 pixels. It retains approximately one second of available media at either end of the selected range. Original absolute references are retained in the editable AI Studio plan.
 

@@ -234,6 +234,14 @@ def test_resolve_demo_and_diagnostics(tools, tmp_path, capsys):
     assert all(path.parent == output for path in check.files)
     assert main(["check-resolve", str(timeline)]) == 0
     assert "30.000s" in capsys.readouterr().out
+    assert main(["check-resolve", str(timeline), "--probe"]) == 0
+    report = capsys.readouterr().out
+    assert "h264, yuv420p" in report and "48000 Hz, 2 channels, 30.000s" in report
+    # A bad video can still have a valid existing path in the XML.
+    corrupt = next(path for path in check.files if path.suffix == ".mp4")
+    corrupt.write_bytes(b"not a media file")
+    assert main(["check-resolve", str(timeline), "--probe"]) == 1
+    assert "Cannot probe media" in capsys.readouterr().out
     assert main(["resolve-demo", str(output), "--quiet"]) == 1
     assert "already exists" in capsys.readouterr().err
     missing = check.files[0]

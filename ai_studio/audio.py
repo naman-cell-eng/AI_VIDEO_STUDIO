@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import wave
 from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
 from threading import Event
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from .media import MediaTools, number
-from .project import Asset
+from .media import MediaTools, Progress, check_cancel, number
+from .project import Asset, StudioError
+
+if TYPE_CHECKING:
+    from .timeline import TimelineCut
 
 RATE = 16000
 SOUNDTRACK_RATE = 48000
@@ -70,3 +77,45 @@ def analyze_music(tools: MediaTools, track: Asset, seconds: float, cancel: Event
     for loop in range(int(seconds / length) + 1):
         positions.extend(time + loop * length for time in beats.positions if time + loop * length < seconds)
     return Beats(tuple(positions), beats.period)
+
+
+def write_camera_audio(cuts: list[TimelineCut], fps: int, output: Path, tools: MediaTools, *,
+                       sample_rate: int, channels: int, cancel: Event | None = None) -> bool:
+    """Assemble source audio on the cut grid, with silence for unavailable samples."""
+    has_source = False
+    with wave.open(str(output), "wb") as handle:
+        handle.setparams((channels, 2, sample_rate, 0, "NONE", "not compressed"))
+        for cut in cuts:
+            check_cancel(cancel)
+            start = round(Fraction(cut.offset * sample_rate, fps))
+            stop = round(Fraction((cut.offset + cut.frames) * sample_rate, fps))
+            size = (stop - start) * channels * 2
+            sound = b""
+            if cut.asset.audio_index >= 0 and cut.asset.kind == "video":
+                has_source = True
+                seek = number(float(cut.source_start - cut.source_origin))
+                duration = number((stop - start) / sample_rate)
+                sound = tools.capture(tools.command(
+                    *tools.input(cut.asset.path, "-threads", "2", "-ss", seek),
+                    "-map", f"0:{cut.asset.audio_index}", "-t", duration, "-ac", str(channels),
+                    "-af", f"aresample={sample_rate}:async=1:first_pts=0", "-f", "s16le", "pipe:1",
+                ), timeout=90, cancel=cancel)
+            handle.writeframesraw(sound[:size].ljust(size, b"\0"))
+    return has_source
+
+
+def render_soundtrack(tools: MediaTools, path: Path, output: Path, duration: float, gain: float,
+                      progress: Progress, label: str, cancel: Event | None) -> None:
+    music = tools.probe(path, cancel)
+    if music.audio_index < 0 or music.duration <= 0:
+        raise StudioError("The soundtrack needs a readable audio stream with a known duration.")
+    fade = min(.5, duration / 4)
+    args = [
+        *tools.input(music.path, "-stream_loop", "-1", "-threads", "2"),
+        "-map", f"0:{music.audio_index}", "-vn", "-t", number(duration), "-ac", "2", "-ar", str(SOUNDTRACK_RATE),
+        "-af", f"volume={number(gain)},alimiter=limit=.95:level=false:latency=true,"
+               f"afade=t=in:d={number(fade / 4)},"
+               f"afade=t=out:st={number(duration - fade)}:d={number(fade)}",
+        "-c:a", "pcm_s16le", str(output),
+    ]
+    tools.render_command(args, output.parent, duration, progress, label, cancel)

@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Iterable
 
 import numpy as np
 
-from .media import MediaTools, Progress, check_cancel, number
+from .audio import write_camera_audio
+from .media import MediaTools, Progress, check_cancel
 from .project import Cancelled, StudioError
 
 if TYPE_CHECKING:
@@ -26,32 +27,6 @@ class Caption:
     start: float
     end: float
     text: str
-
-
-def speech_audio(cuts: list[TimelineCut], fps: int, output: Path, tools: MediaTools,
-                 cancel: Event | None = None) -> bool:
-    """Assemble selected camera audio on the timeline grid, including silent cuts."""
-    has_source = False
-    with wave.open(str(output), "wb") as handle:
-        handle.setparams((1, 2, SPEECH_RATE, 0, "NONE", "not compressed"))
-        for cut in cuts:
-            check_cancel(cancel)
-            start = round(Fraction(cut.offset * SPEECH_RATE, fps))
-            stop = round(Fraction((cut.offset + cut.frames) * SPEECH_RATE, fps))
-            size = (stop - start) * 2
-            sound = b""
-            if cut.asset.audio_index >= 0 and cut.asset.kind == "video":
-                has_source = True
-                seek = number(float(cut.source_start - cut.source_origin))
-                duration = number((stop - start) / SPEECH_RATE)
-                sound = tools.capture(tools.command(
-                    *tools.input(cut.asset.path, "-threads", "2", "-ss", seek),
-                    "-map", f"0:{cut.asset.audio_index}", "-t", duration, "-ac", "1",
-                    "-ar", str(SPEECH_RATE), "-f", "s16le", "pipe:1",
-                ), timeout=90, cancel=cancel)
-            # An audio stream can end before its picture. Pad to the exact cut boundary.
-            handle.writeframesraw(sound[:size].ljust(size, b"\0"))
-    return has_source
 
 
 def transcribe(model_path: Path, audio: Path, cancel: Event | None) -> Iterable[Caption]:
@@ -113,7 +88,7 @@ def prepare_captions(cuts: list[TimelineCut], fps: int, tools: MediaTools, model
                      progress: Progress, cancel: Event | None) -> tuple[Path | None, str]:
     wavefile = stage / "speech.wav"
     progress(.91, "Preparing source speech for subtitles")
-    if not speech_audio(cuts, fps, wavefile, tools, cancel):
+    if not write_camera_audio(cuts, fps, wavefile, tools, sample_rate=SPEECH_RATE, channels=1, cancel=cancel):
         return None, "No source audio was available for subtitles."
     progress(.94, "Transcribing speech with the local CPU model")
     output = stage / "captions.srt"
@@ -121,4 +96,4 @@ def prepare_captions(cuts: list[TimelineCut], fps: int, tools: MediaTools, model
     count = write_srt(transcribe(Path(model), wavefile, cancel), duration, output)
     if not count:
         return None, "The local model did not detect any captionable speech in the cut."
-    return output, f"Generated {count} subtitle cues. Import the SRT as a subtitle track in Resolve."
+    return output, f"Generated {count} subtitle cues."

@@ -9,10 +9,10 @@ from pathlib import Path
 from threading import Event
 from xml.etree import ElementTree as ET
 
-from .audio import SOUNDTRACK_RATE
+from .audio import SOUNDTRACK_RATE, render_soundtrack
 from .captions import prepare_captions
 from .director import generate
-from .media import MediaTools, Progress, check_cancel, number, quiet_progress
+from .media import MediaTools, Progress, check_cancel, quiet_progress
 from .project import Asset, Cancelled, Project, StudioError, ensure_separate, publish_new
 from .resolve_legacy import legacy_xml
 from .resolve_media import prepare_media, publish_media
@@ -160,31 +160,20 @@ def export_resolve(project: Project, output: Path, tools: MediaTools, *, keep_so
                             + ET.tostring(root, encoding="utf-8") + b"\n")
             audio = work / "music.wav"
             if soundtrack:
-                music = tools.probe(Path(project.music), cancel)
-                if music.audio_index < 0 or music.duration <= 0:
-                    raise StudioError("The soundtrack needs a readable audio stream with a known duration.")
-                seconds = number(duration)
-                fade = min(.5, duration / 4)
                 gain = project.music_volume if keep_source_audio else 1.0
-                args = [
-                    *tools.input(music.path, "-stream_loop", "-1", "-threads", "2"),
-                    "-map", f"0:{music.audio_index}", "-vn", "-t", seconds, "-ac", "2", "-ar", str(SOUNDTRACK_RATE),
-                    "-af", f"volume={number(gain)},alimiter=limit=.95:level=false:latency=true,"
-                           f"afade=t=in:d={number(fade / 4)},"
-                           f"afade=t=out:st={number(duration - fade)}:d={number(fade)}",
-                    "-c:a", "pcm_s16le", str(audio),
-                ]
                 music_progress = .56 if media_staged else .15
                 progress(music_progress, "Preparing Resolve soundtrack")
-                tools.render_command(args, work, duration,
-                                     lambda ratio, status: progress(music_progress + ratio * (.90 - music_progress), status),
-                                     "Preparing Resolve soundtrack", cancel)
+                render_soundtrack(tools, Path(project.music), audio, duration, gain,
+                                  lambda ratio, label: progress(music_progress + ratio * (.90 - music_progress), label),
+                                  "Preparing Resolve soundtrack", cancel)
             caption_file = None
             if captions:
                 try:
                     caption_file, note = prepare_captions(original_cuts, fps, tools, project.subtitle_model,
                                                           work, progress, cancel)
                     notes.append(note)
+                    if caption_file is not None:
+                        notes.append("Import the SRT as a subtitle track in Resolve.")
                 except Cancelled:
                     raise
                 except StudioError as exc:

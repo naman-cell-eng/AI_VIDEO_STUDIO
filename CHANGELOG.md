@@ -6,6 +6,7 @@
 - Added Documentary, Emotional and Luxury presets with distinct shot ranking and pacing.
 - Added optional local Faster-Whisper transcription and a synchronized SRT export for Resolve.
 - Added optional compatible SDR source conversion with time-mapped trimming and protected originals.
+- Added an opt-in headless SDR MP4 export from a saved Resolve cut plan, with synchronized audio, CPU encoding and optional NVIDIA encoding.
 
 ## 0.2.1
 

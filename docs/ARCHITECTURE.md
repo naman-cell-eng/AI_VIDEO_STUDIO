@@ -9,17 +9,20 @@ flowchart TD
     E --> F["Frame-based cut plan"]
     F --> G["Resolve XML and WAV"]
     G --> H["Resolve Free"]
+    F --> I["Optional FFmpeg MP4"]
 ```
 
 | Component | Function |
 | --- | --- |
 | `media.py` | FFprobe metadata, bounded FFmpeg subprocesses, cancellation, thumbnails and codec diagnostics |
 | `analysis.py` | Downscaled frames, hard-cut detection, quality and motion scoring, faces and near-duplicate suppression |
-| `audio.py` | Spectral-flux onset detection and loop-aware beat positions |
+| `audio.py` | Spectral-flux onset detection, loop-aware beat positions and synchronized audio preparation |
 | `director.py` | Local prompt interpretation, preset pacing, shot selection, exact duration planning and beat snapping |
 | `project.py` | Versioned local plan data, source validation, frame timing and atomic writes |
-| `resolve.py` and `resolve_legacy.py` | Shared cut timing and WAV preparation, FCPXML 1.10 and Final Cut Pro 7 XML export |
+| `timeline.py` | Shared timeline-frame boundaries and source in-points |
+| `resolve.py` and `resolve_legacy.py` | FCPXML 1.10 and Final Cut Pro 7 XML export |
 | `resolve_media.py` | Optional H.264/PNG conversion with source-time mapping |
+| `delivery.py` | Optional headless SDR H.264 delivery, audio mixing and selectable subtitles |
 | `captions.py` | Offline CPU speech transcription and timeline-aligned SRT |
 | `desktop.py` and `cli.py` | Media selection, planning inputs, background progress and export |
 | `models.py` | Optional local CPU CLIP adapter for semantic labels |
