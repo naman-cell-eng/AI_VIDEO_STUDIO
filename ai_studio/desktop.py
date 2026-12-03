@@ -24,6 +24,7 @@ from .project import (
     load_project, save_project,
 )
 from .resolve import RESOLVE_FORMATS, ResolveExport, export_resolve, prepare_resolve
+from .resolve_diagnostics import TimelineCheck, check_timeline, make_demo
 
 LOG = logging.getLogger(__name__)
 MEDIA_PATTERN = " ".join("*" + item for item in sorted(MEDIA_EXTENSIONS))
@@ -119,6 +120,8 @@ class StudioWindow(QMainWindow):
         project.addSeparator()
         project.addAction("E&xit", "Ctrl+Q", self.close)
         help_menu = self.menuBar().addMenu("&Help")
+        self.check_action = help_menu.addAction("Check Resolve XML…", self.check_resolve_dialog)
+        self.demo_action = help_menu.addAction("Generate Resolve test files…", self.resolve_demo_dialog)
         help_menu.addAction("About AI Studio", lambda: QMessageBox.about(
             self, "About AI Studio", f"AI Studio {__version__}\nLocal rough cuts for DaVinci Resolve Free."
         ))
@@ -321,6 +324,8 @@ class StudioWindow(QMainWindow):
         idle = self._job is None
         self.resolve_button.setEnabled(idle and any(asset.kind in ("image", "video") for asset in self.project.assets))
         self.resolve_export_action.setEnabled(idle and bool(self.project.clips))
+        self.check_action.setEnabled(idle)
+        self.demo_action.setEnabled(idle)
         self.library_panel.setEnabled(idle)
         self.plan_panel.setEnabled(idle)
         self.bar.setVisible(not idle)
@@ -507,6 +512,36 @@ class StudioWindow(QMainWindow):
         self._mark_dirty()
         self._draft()
         self._refresh()
+
+    def check_resolve_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Check timeline", "", "Resolve timelines (*.xml *.fcpxml)")
+        if not path:
+            return
+
+        def complete(result: TimelineCheck) -> None:
+            if result.problems:
+                QMessageBox.warning(self, "Resolve file check", "\n".join(result.lines()))
+            else:
+                QMessageBox.information(self, "Resolve file check", "\n".join(
+                    [*result.lines(), "Open the timeline in Resolve to confirm playback."]
+                ))
+
+        self._start("Checking XML and media paths", lambda _progress, _cancel: check_timeline(Path(path)),
+                    complete)
+
+    def resolve_demo_dialog(self) -> None:
+        directory = QFileDialog.getExistingDirectory(self, "Choose where to create the Resolve test folder")
+        if not directory:
+            return
+        destination = Path(directory) / "AI Studio Resolve Test"
+
+        def complete(result: ResolveExport) -> None:
+            self.message.setText("Test reel ready. Import the XML in Resolve.")
+            QMessageBox.information(self, "Resolve test reel", str(result.path))
+
+        self._start("Creating test footage", lambda progress, cancel: make_demo(
+            destination, self.tools, progress=progress, cancel=cancel
+        ), complete)
 
     def resolve_dialog(self, *, plan: bool = True) -> None:
         directory = self.settings.value("export_directory", str(Path.home()), type=str)

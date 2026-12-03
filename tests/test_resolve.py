@@ -217,3 +217,32 @@ def test_compatibility_export_reuses_cut_and_music_without_filenames_colliding(t
     assert [t.findtext("clipitem/sourcetrack/trackindex") for t in channels[:2]] == ["1", "2"]
     assert [t.findtext("clipitem/end") for t in channels[:2]] == ["180", "180"]
     assert all(len(track.findall("clipitem")) == 2 for track in channels[2:])
+
+
+def test_resolve_demo_and_diagnostics(tools, tmp_path, capsys):
+    from ai_studio.resolve_diagnostics import check_timeline
+
+    output = tmp_path / "Trial reel"
+    assert main(["resolve-demo", str(output), "--quiet"]) == 0
+    assert "Import this timeline in Resolve" in capsys.readouterr().out
+    timeline = output / "Resolve import test.xml"
+    check = check_timeline(timeline)
+    assert not check.problems
+    assert (check.duration, check.fps, check.width, check.height) == (30, 30, 1080, 1920)
+    assert check.pictures >= 6
+    assert all(path.parent == output for path in check.files)
+    assert main(["check-resolve", str(timeline)]) == 0
+    assert "30.000s" in capsys.readouterr().out
+    assert main(["resolve-demo", str(output), "--quiet"]) == 1
+    assert "already exists" in capsys.readouterr().err
+    missing = check.files[0]
+    missing.unlink()
+    assert main(["check-resolve", str(timeline)]) == 1
+    assert "Missing media" in capsys.readouterr().out
+
+
+def test_diagnostics_reject_incomplete_xml(tmp_path, capsys):
+    invalid = tmp_path / "incomplete.fcpxml"
+    invalid.write_text("<fcpxml>", encoding="utf-8")
+    assert main(["check-resolve", str(invalid)]) == 1
+    assert "Cannot inspect" in capsys.readouterr().err

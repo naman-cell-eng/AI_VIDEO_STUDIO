@@ -24,6 +24,21 @@ If a source shows **Media Offline**, relink it in Resolve or regenerate the XML 
 
 If Resolve returns to an unchanged screen after selecting an FCPXML file, re-export as **Resolve XML** and import that new file. For a saved AI Studio plan, use **Project → Export current cuts to Resolve**. Otherwise, generate the timeline again with the same files and prompt. The `-resolve-music.wav` companion belongs to the `.xml` export.
 
+## If the import does nothing
+
+1. From AI Studio choose **Help → Generate Resolve test files**. Select an existing folder to hold the new **AI Studio Resolve Test** folder. The test reel uses synthetic H.264 8-bit footage and PCM audio.
+2. Import **Resolve import test.xml** into an empty Resolve project using **File → Import → Timeline**. If it imports, test the original reel separately. If both fail, note the Resolve version and what the Media Pool shows.
+3. Choose **Help → Check Resolve XML** for your reel to check layout and file references where they are stored. A file check does not start Resolve. It reports missing media and malformed XML.
+
+Both actions are also available from PowerShell:
+
+```powershell
+.\.venv\Scripts\python.exe -m ai_studio resolve-demo ".\ResolveTest"
+.\.venv\Scripts\python.exe -m ai_studio check-resolve ".\ResolveTest\Resolve import test.xml"
+```
+
+Generate the test on the computer where you will import it. Keep the folder in place during the check because the XML uses local absolute media paths.
+
 ## What transfers
 
 - Timeline dimensions, frame rate, duration, source file references, in-points and straight cuts.

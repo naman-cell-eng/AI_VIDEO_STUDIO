@@ -7,7 +7,7 @@
 | FFmpeg or FFprobe is missing | Run setup to install FFmpeg. For a manual install, put its `bin` folder on PATH and open a new shell. |
 | The editor says there is too little footage | Add distinct shots or request a shorter reel. Long recordings use sampled windows. Highly repetitive footage can be omitted. |
 | An FCPXML file or WAV with the same name exists | Save the timeline under a new name. An export reserves both filenames when it includes music. |
-| Import returns to the same screen | In AI Studio export as **Resolve XML** (`.xml`) and import it through **File → Import → Timeline**. Check the Media Pool for a new timeline. |
+| Import returns to the same screen | In AI Studio export as **Resolve XML** (`.xml`) and import it through **File → Import → Timeline**. Check the Media Pool for a new timeline. Use **Help → Generate Resolve test files** to try a synthetic reel and **Help → Check Resolve XML** to check media paths. |
 | Resolve shows Media Offline | Check that originals and the generated WAV are where they were saved. Relink the files or regenerate the XML. Try a compatible SDR H.264 or DNxHR file when the original codec is the issue. |
 | Wrong orientation or resolution | Use a new Resolve project with the matching frame rate and timeline size. Use Resolve's scaling controls for horizontal sources in a vertical frame. |
 | An old plan has speed ramps or retiming | Use **Generate Resolve timeline** to regenerate its cuts from the original media. |

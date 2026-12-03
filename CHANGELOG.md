@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added a self-contained 30-second Resolve test reel and XML/media path diagnostics to the desktop and CLI.
+
 ## 0.2.1
 
 - Added Final Cut Pro 7 XML v5 as the default Resolve export. FCPXML 1.10 remains available.

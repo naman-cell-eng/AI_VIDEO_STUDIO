@@ -11,6 +11,7 @@ from .director import PRESETS
 from .media import MEDIA_EXTENSIONS, MediaTools
 from .project import FRAME_RATES, RATIOS, RESOLUTIONS, Export, Project, StudioError, load_project, save_project
 from .resolve import export_resolve, prepare_resolve
+from .resolve_diagnostics import check_timeline, make_demo
 
 
 def _progress(quiet: bool):
@@ -57,6 +58,11 @@ def parser() -> argparse.ArgumentParser:
     commands = root.add_subparsers(dest="command")
     commands.add_parser("desktop", help="Launch AI Studio for Resolve Free.")
     commands.add_parser("doctor", help="Check FFmpeg and FFprobe.")
+    check = commands.add_parser("check-resolve", help="Check timeline structure and on-disk media references.")
+    check.add_argument("timeline", type=Path)
+    demo = commands.add_parser("resolve-demo", help="Generate a 30-second Resolve import test with synthetic media.")
+    demo.add_argument("directory", type=Path, help="New folder in an existing directory.")
+    demo.add_argument("--quiet", action="store_true")
     resolve = commands.add_parser("resolve", help="Plan a reel and write an editable Resolve timeline.")
     resolve.add_argument("media", type=Path, nargs="+", help="Source media paths or folders.")
     resolve.add_argument("--music", type=Path)
@@ -86,12 +92,21 @@ def main(argv: list[str] | None = None) -> int:
         if args.command in (None, "desktop"):
             from .desktop import main as desktop_main
             return desktop_main()
+        if args.command == "check-resolve":
+            check = check_timeline(args.timeline)
+            for line in check.lines():
+                print(line)
+            return int(bool(check.problems))
         tools = MediaTools()
         if args.command == "doctor":
             tools.check_media_tools()
             print(f"FFmpeg:  {tools.ffmpeg}\nFFprobe: {tools.ffprobe}")
             return 0
         report = _progress(args.quiet)
+        if args.command == "resolve-demo":
+            demo = make_demo(args.directory, tools, progress=report)
+            print(f"Import this timeline in Resolve: {demo.path}")
+            return 0
         if args.command == "resolve":
             project, result = prepare_resolve(_new_project(args, tools), args.output, tools, progress=report)
             if args.project:
