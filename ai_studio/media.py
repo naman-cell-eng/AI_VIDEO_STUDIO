@@ -207,6 +207,21 @@ class MediaTools:
                             "-frames:v", "1", "-threads", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"),
                             timeout=15, cancel=cancel)
 
+    def require_export_build(self) -> None:
+        encoders = self.capture(self.command("-encoders"), timeout=15).decode(errors="replace")
+        filters = self.capture(self.command("-filters"), timeout=15).decode(errors="replace")
+
+        def names(listing: str) -> set[str]:
+            entries = (line.split() for line in listing.splitlines())
+            return {parts[1] for parts in entries if len(parts) > 2}
+
+        missing = ({"libx264", "aac", "mov_text"} - names(encoders)) | (
+            {"crop", "deshake", "drawtext", "loudnorm", "lut3d", "scale",
+             "sidechaincompress", "xfade", "zoompan"} - names(filters)
+        )
+        if missing:
+            raise StudioError("Install a full FFmpeg build. Missing: " + ", ".join(sorted(missing)))
+
     def nvenc_available(self, cancel: Event | None = None) -> bool:
         if self._nvenc is None:
             try:

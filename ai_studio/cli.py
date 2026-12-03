@@ -67,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
         tools = MediaTools()
         if args.command == "doctor":
             print(f"FFmpeg:  {tools.ffmpeg}\nFFprobe: {tools.ffprobe}")
+            tools.require_export_build()
+            print("Required export encoders and filters: available")
             print("NVIDIA H.264 encoding:", "available" if tools.nvenc_available() else "unavailable · CPU fallback")
             return 0
         if args.command == "generate":

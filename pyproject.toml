@@ -17,7 +17,7 @@ ai-studio-desktop = "ai_studio.desktop:main"
 [project.optional-dependencies]
 desktop = ["PySide6-Addons>=6.8,<7"]
 subtitles = ["faster-whisper>=1.1,<2"]
-vision = ["transformers>=4.49,<5", "torch>=2.5,<3"]
+vision = ["transformers>=4.49,<5", "torch>=2.6,<3"]
 
 [tool.setuptools.packages.find]
 include = ["ai_studio*"]

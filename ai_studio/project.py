@@ -40,6 +40,19 @@ class Asset:
     audio_index: int = -1
     hdr: bool = False
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.path, str) or not self.path or self.kind not in ("image", "video", "audio"):
+            raise StudioError("A media entry has an invalid path or media type.")
+        if any(type(value) is not int or value < -1 for value in (self.video_index, self.audio_index)):
+            raise StudioError("A media entry has an invalid stream index.")
+        if not all(isinstance(value, (int, float)) and math.isfinite(value) and value >= 0
+                   for value in (self.duration, self.fps)):
+            raise StudioError("A media entry has an invalid duration or frame rate.")
+        if self.kind in ("video", "image") and (
+            self.video_index < 0 or any(type(value) is not int or value < 1 for value in (self.width, self.height))
+        ):
+            raise StudioError("A visual media entry is missing its stream or dimensions.")
+
     @property
     def name(self) -> str:
         return Path(self.path).name

@@ -106,7 +106,7 @@ def _render_pieces(project: Project, tools: MediaTools, timeline: list[Piece], w
 
 
 def _assembly(project: Project, tools: MediaTools, work: Path, duration: float, preview: bool,
-              progress: Progress, cancel: Event | None) -> bool:
+              has_source_audio: bool, progress: Progress, cancel: Event | None) -> bool:
     inputs = tools.input("pieces.ffconcat", "-f", "concat", "-safe", "1")
     track = tools.probe(Path(project.music), cancel) if project.music else None
     if track and track.audio_index < 0:
@@ -114,7 +114,7 @@ def _assembly(project: Project, tools: MediaTools, work: Path, duration: float, 
     if track:
         inputs += tools.input(track.path, "-stream_loop", "-1")
     subtitles = False
-    if project.subtitle_model and not preview:
+    if project.subtitle_model and has_source_audio and not preview:
         progress(.84, "Preparing source speech")
         tools.render_command([*tools.input("pieces.ffconcat", "-f", "concat", "-safe", "1"),
                               "-map", "0:a:0", "-vn", "-ar", "16000", "-ac", "1", "speech.wav"],
@@ -142,23 +142,34 @@ def _assembly(project: Project, tools: MediaTools, work: Path, duration: float, 
         else:
             graph.append("[source][music]amix=inputs=2:duration=first:normalize=0[sum]")
         mixed = "sum"
-    final = f"[{mixed}]"
-    if project.normalize:
-        final += "loudnorm=I=-16:TP=-1.5:LRA=11,"
-    else:
-        final += "alimiter=limit=.85:level=false:latency=true,"
-    graph.append(final + f"aresample={AUDIO_RATE},apad,atrim=duration={end},asetpts=N/SR/TB[master]")
+    has_audible_track = (has_source_audio and project.source_volume > 0) or (
+        track is not None and project.music_volume > 0
+    )
+    normalize = project.normalize and has_audible_track and duration >= 3
 
-    command = [*inputs, "-filter_complex", ";".join(graph), "-map", "0:v:0", "-map", "[master]"]
-    if subtitles:
-        command += ["-map", "2:0" if track else "1:0", "-c:s", "mov_text", "-metadata:s:s:0",
-                    "title=Auto-generated subtitles", "-disposition:s:0", "default"]
-    command += ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", end,
-                "-movflags", "+faststart", "finished.mp4"]
+    def master(use_normalization: bool) -> None:
+        gain = "loudnorm=I=-16:TP=-1.5:LRA=11" if use_normalization else "alimiter=limit=.85:level=false:latency=true"
+        final = f"[{mixed}]{gain},aresample={AUDIO_RATE},apad,atrim=duration={end},asetpts=N/SR/TB[master]"
+        command = [*inputs, "-filter_complex", ";".join([*graph, final]), "-map", "0:v:0", "-map", "[master]"]
+        if subtitles:
+            command += ["-map", "2:0" if track else "1:0", "-c:s", "mov_text", "-metadata:s:s:0",
+                        "title=Auto-generated subtitles", "-disposition:s:0", "default"]
+        command += ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", end,
+                    "-movflags", "+faststart", "finished.mp4"]
+        tools.render_command(command, work, duration,
+                             lambda fraction, message: progress(.91 + fraction * .08, message),
+                             "Finalizing MP4", cancel)
+
     progress(.91, "Mixing audio and finalizing MP4")
-    tools.render_command(command, work, duration,
-                         lambda fraction, message: progress(.91 + fraction * .08, message),
-                         "Finalizing MP4", cancel)
+    try:
+        master(normalize)
+    except Cancelled:
+        raise
+    except StudioError as exc:
+        if not normalize or "NaN" not in str(exc):
+            raise
+        LOG.info("Loudness measurement was undefined. Applying peak limiting instead.")
+        master(False)
     return subtitles
 
 
@@ -221,7 +232,8 @@ def render(project: Project, output: Path, tools: MediaTools, *, preview: bool =
                 codec = "libx264"
                 progress(.02, "NVIDIA encoding failed · retrying on CPU")
                 _render_pieces(project, tools, timeline, work, codec, size, title_font, progress, cancel)
-            subtitles = _assembly(project, tools, work, duration, preview, progress, cancel)
+            has_source_audio = any(shot.asset.audio_index >= 0 for shot in placed)
+            subtitles = _assembly(project, tools, work, duration, preview, has_source_audio, progress, cancel)
             check_cancel(cancel)
             _publish(work / "finished.mp4", output)
     except OSError as exc:
