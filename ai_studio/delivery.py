@@ -101,6 +101,16 @@ def _geometry(cut: TimelineCut, width: int, height: int, framing: str) -> str:
     return f"scale={min(w, width)}:{min(h, height)}:flags=lanczos,{pad},setsar=1"
 
 
+def _blur_sides(width: int, height: int, fraction: float) -> str:
+    # Keep the central picture at native aspect, then extend only the
+    # background. Blur a small copy to limit the cost of high-res export.
+    active = round(width * fraction / 4) * 4
+    return (f"crop={active}:ih,split=2[front][back];"
+            f"[back]scale=192:108:force_original_aspect_ratio=increase,crop=192:108,"
+            f"gblur=sigma=12,eq=brightness=-.16:saturation=.78,scale={width}:{height},setsar=1[soft];"
+            "[soft][front]overlay=(W-w)/2:0,setsar=1")
+
+
 def _render_sections(cuts: list[TimelineCut], project: Project, tools: MediaTools, work: Path,
                      options: DeliveryOptions, encoder: str, progress: Progress, cancel: Event | None) -> None:
     fps = project.export.fps
@@ -108,6 +118,7 @@ def _render_sections(cuts: list[TimelineCut], project: Project, tools: MediaTool
     total = cuts[-1].offset + cuts[-1].frames
     grade = LOOKS[_look(project, options)]
     dip = _transition(project, options) == "dip"
+    blur = re.search(r"\bblur(?:red)? (?:side bars|sides|background)\b", project.prompt, re.I)
     manifest = ["ffconcat version 1.0\n"]
     for index, cut in enumerate(cuts):
         check_cancel(cancel)
@@ -116,6 +127,10 @@ def _render_sections(cuts: list[TimelineCut], project: Project, tools: MediaTool
         seek = number(float(cut.source_start - cut.source_origin))
         inputs = tools.input(asset.path, "-threads", "2", "-ss", seek)
         filters = [f"fps={fps}:start_time=0", _geometry(cut, width, height, options.framing)]
+        fraction = project.clips[index].picture_fraction
+        if (blur and .2 <= fraction <= .8 and width > height
+                and asset.width * height == asset.height * width):
+            filters.append(_blur_sides(width, height, fraction))
         if grade:
             filters.append(grade)
         filters.extend((f"tpad=stop_mode=clone:stop={cut.frames}",

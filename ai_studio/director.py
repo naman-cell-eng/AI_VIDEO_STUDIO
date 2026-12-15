@@ -12,6 +12,7 @@ from .analysis import Analysis, Scene, analyze
 from .audio import Beats, analyze_music
 from .media import MediaTools, Progress, check_cancel, quiet_progress
 from .models import LocalVision, VISUAL_LABELS
+from .montage import plan_montage
 from .project import Clip, Project, StudioError
 
 
@@ -173,6 +174,11 @@ def plan_shots(project: Project, brief: Brief, analysis: Analysis, beats: Beats,
     scenes = [(s, still_limit if s.asset.kind == "image" else int((s.end - s.start) * fps + 1e-6))
               for s in analysis.scenes]
     remix = analysis.cuts >= 2 and len({s.asset.path for s, _ in scenes}) == 1 and style.sequence != "chronology"
+    if remix and style.sequence in ("arc", "establish") and brief.shot >= 1.5:
+        grouped = plan_montage(analysis.scenes, lambda s: _score(s, style, brief, 1, .5, None, {}),
+                               brief.shot, fps, target, beats.positions if brief.synchronize else (), cancel)
+        if grouped:
+            return grouped
     if remix:
         preferred = max(minimum, round(.30 * fps))
     available = [(s, frames) for s, frames in scenes if frames >= preferred]
@@ -208,7 +214,7 @@ def plan_shots(project: Project, brief: Brief, analysis: Analysis, beats: Beats,
             material_remaining -= capacity
             target -= hold
             closing = Clip(final.asset.path, round(final.end - hold / fps, 6), hold / fps,
-                           reason="Closing shot from the original edit")
+                           picture_fraction=final.picture_fraction, reason="Closing shot from the original edit")
     selected = []
     used: set[float] = set()
     previous = None
@@ -271,7 +277,8 @@ def plan_shots(project: Project, brief: Brief, analysis: Analysis, beats: Beats,
             reason += " · face detected"
         if scene.tags:
             reason += " · " + ", ".join(scene.tags)
-        clips.append(Clip(scene.asset.path, round(scene.start + trim, 6), source_duration, reason=reason))
+        clips.append(Clip(scene.asset.path, round(scene.start + trim, 6), source_duration,
+                          reason=reason, picture_fraction=scene.picture_fraction))
         elapsed += frames
         previous = scene
     if closing is not None:

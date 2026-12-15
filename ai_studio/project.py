@@ -85,6 +85,7 @@ class Clip:
     overlap: float = 0.0
     ramp: bool = False
     reason: str = ""
+    picture_fraction: float = 1.
 
 
 @dataclass(frozen=True)
@@ -137,6 +138,8 @@ class Project:
                 raise StudioError(f"Shot {index} references missing visual media.")
             if not all(map(math.isfinite, (clip.start, clip.duration, clip.speed, clip.overlap))):
                 raise StudioError(f"Shot {index} contains an invalid time or speed.")
+            if not isinstance(clip.picture_fraction, (int, float)) or not .2 <= clip.picture_fraction <= 1:
+                raise StudioError(f"Shot {index} has an invalid picture width.")
             if clip.start < 0 or not 0.12 <= clip.duration <= 60 or not 0.5 <= clip.speed <= 2:
                 raise StudioError(f"Shot {index} needs a positive duration and a speed between 0.5× and 2×.")
             if not 0 <= clip.overlap <= 1.5:

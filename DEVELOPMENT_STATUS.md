@@ -6,6 +6,13 @@ Updated December 15, 2026 (IST).
 
 The desktop app can generate and play a standalone MP4 through the default video player. Editable Resolve export remains available. Windows Resolve Free timeline import is still unverified.
 
+### December 15 sequence planning
+
+- The single-video planner can join adjacent analysis windows from the same take, rank short runs of related shots and rearrange those runs. It budgets the full duration before fitting cuts to music, with minimum holds for the opening and closing shots.
+- One 30-second CPU export had 15 shots and 720 frames at 24 fps. All 14 detected joins matched the planned frames. Twelve fell within one frame of a detected audio onset. Both streams decoded successfully. This checks timing, not the creative quality of the edit.
+- Optional *blur sides* fills stable black side bars for matching landscape formats during MP4 delivery. Existing projects default to the original frame. Resolve timelines do not receive this effect.
+- Nine new planner and project regression cases pass locally, including all six supported output frame rates. Review of the new cut on the Windows laptop is pending.
+
 ### December 15 montage update
 
 - Replaced the three-frame-per-second boundary test with a bounded proxy scan up to 60 fps. Shot quality is sampled separately. Tests cover a flash, equal-brightness color changes, vertical footage inside a wider frame, a short insert, decoder batch boundaries and continuous music.

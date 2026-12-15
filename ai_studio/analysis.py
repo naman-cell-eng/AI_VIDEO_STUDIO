@@ -34,6 +34,7 @@ class Scene:
     tags: tuple[str, ...] = ()
     peak: float | None = None
     shot_start: float | None = None
+    picture_fraction: float = 1.
 
     @property
     def quality(self) -> float:
@@ -94,7 +95,12 @@ def _active_picture(image: np.ndarray) -> np.ndarray:
 
 def _describe(asset: Asset, images: list[np.ndarray], first: float, last: float, detector,
               cancel: Event | None) -> tuple[Scene, np.ndarray]:
+    width = images[0].shape[1]
     images = [_active_picture(image) for image in images]
+    # Only mark stable side bars. A full-width sample or inconsistent
+    # borders veto the treatment, particularly in dim scenes.
+    widths = [image.shape[1] for image in images]
+    fraction = max(widths) / width if len(images) >= 2 and max(widths) - min(widths) <= 4 else 1.
     frames = []
     for index, image in enumerate(images):
         check_cancel(cancel)
@@ -110,7 +116,7 @@ def _describe(asset: Asset, images: list[np.ndarray], first: float, last: float,
         float(np.median([frame.sharpness for frame in frames])),
         float(np.median([frame.exposure for frame in frames])),
         motion, float(any(frame.face for frame in frames)),
-        _hash(representative), color, peak=peak,
+        _hash(representative), color, peak=peak, picture_fraction=fraction,
     ), representative
 
 

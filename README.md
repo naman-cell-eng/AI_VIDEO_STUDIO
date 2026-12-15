@@ -16,7 +16,11 @@ For a 30-second reel, start with at least 40 seconds of distinct, usable footage
 
 Import one finished video and try *“30-second cinematic montage, 16:9, keep original music, beat synced, natural, hard cuts.”* Choose **Fit** to keep the whole frame. Choose the aspect ratio that matches your source. A 30-second remix needs enough distinct material, so choose a shorter duration for a short clip.
 
-AI Studio looks for hard cuts on small video frames at up to 60 fps. With at least two cuts in a single video, montage planning favors different moments and avoids consecutive near-identical views. Documentary retains its existing ordering preference. The shot list shows each selection’s original start time.
+AI Studio looks for hard cuts on small video frames at up to 60 fps. For a single edited video, Cinematic, Travel and the default Custom style can reorder short sequences while keeping their internal shot order. This needs at least eight usable takes, an edit of at least eight seconds and enough room for two distinct sequences. Otherwise the planner picks individual shots. Documentary retains its ordering preference.
+
+The planner uses neighboring shots, color, exposure, motion and any available visual labels to estimate which moments belong together. It can keep a longer action intact and fit the whole cut to musical accents. It can still group unrelated shots or split a scene, especially across changes in lighting. Check the source times in the shot list.
+
+For a 16:9 MP4 with portrait footage already embedded in a 16:9 video, add *“blur sides”* to the prompt and generate a new plan. When the sampled frames have consistent black side bars, the MP4 fills them with a dimmed, blurred copy. Omit the phrase to retain the original bars. This effect applies only to MP4 delivery.
 
 **Keep original music** uses the entire audio mix from the start as one uninterrupted track, including any dialogue. You can also select the video and click **Use as music** with camera audio unchecked. Choose a separate song to replace the mix. For synchronized speech, keep the camera audio with its shots instead.
 
