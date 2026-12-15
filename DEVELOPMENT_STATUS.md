@@ -6,6 +6,12 @@ Updated December 15, 2026 (IST).
 
 The desktop app can generate and play a standalone MP4 through the default video player. Editable Resolve export remains available. Windows Resolve Free timeline import is still unverified.
 
+### December 15 montage update
+
+- Replaced the three-frame-per-second boundary test with a bounded proxy scan up to 60 fps. Shot quality is sampled separately. Tests cover a flash, equal-brightness color changes, vertical footage inside a wider frame, a short insert, decoder batch boundaries and continuous music.
+- On a 30-second synthetic reel with nine known edits, the earlier planner missed all nine. The new detector found all nine. A separate 30-second montage render had 720 frames at 24 fps. Its 14 detected joins matched the planned timeline and the soundtrack remained continuous.
+- Subjective shot selection, soft transitions and dialogue continuity still need review. The editor does not infer story or dialogue meaning from the visuals.
+
 ### December 15 verification
 
 - The desktop **Generate MP4** action planned ten shots from test media and rendered a 30-second vertical reel on CPU. FFprobe reported 900 H.264 frames at 1080 × 1920 and 30 seconds of AAC audio. FFmpeg decoded both streams without errors. The desktop test ran offscreen on Linux.

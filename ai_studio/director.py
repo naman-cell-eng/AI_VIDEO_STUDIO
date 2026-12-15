@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left, bisect_right
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Event
 
@@ -144,6 +144,24 @@ def _beat_frames(beats: Beats, elapsed: int, frames: int, low: int, high: int,
                key=lambda choice: abs(choice - frames), default=frames)
 
 
+def _variety(scene: Scene, selected: list[Scene], used: set[float]) -> float:
+    """Prefer unused original shots, different moments and contrasting compositions."""
+    if not selected:
+        return 0.
+    previous = selected[-1]
+    distance = abs(scene.start - previous.start)
+    score = -.36 * max(0., 1 - distance / 6)
+    color_gap = max(abs(a - b) for a, b in zip(scene.color, previous.color))
+    if (scene.fingerprint ^ previous.fingerprint).bit_count() <= 12 and color_gap < .15:
+        score -= .48
+    if scene.shot_start in used:
+        score -= .95
+    # Fade the temporal penalty after a few cuts so a location can return later.
+    for age, other in enumerate(reversed(selected[-4:]), start=1):
+        score -= .21 / age * max(0., 1 - abs(scene.start - other.start) / 10)
+    return score
+
+
 def plan_shots(project: Project, brief: Brief, analysis: Analysis, beats: Beats,
                cancel: Event | None = None) -> list[Clip]:
     style = STYLES[brief.preset]
@@ -154,7 +172,22 @@ def plan_shots(project: Project, brief: Brief, analysis: Analysis, beats: Beats,
     still_limit = round(max(3, min(7, brief.shot * 1.7)) * fps)
     scenes = [(s, still_limit if s.asset.kind == "image" else int((s.end - s.start) * fps + 1e-6))
               for s in analysis.scenes]
+    remix = analysis.cuts >= 2 and len({s.asset.path for s, _ in scenes}) == 1 and style.sequence != "chronology"
+    if remix:
+        preferred = max(minimum, round(.30 * fps))
     available = [(s, frames) for s, frames in scenes if frames >= preferred]
+    if remix:
+        # Leave handles at baked-in cuts, especially when conforming a VFR phone
+        # export to a different output rate. Never sacrifice a feasible target.
+        guarded = []
+        for scene, frames in available:
+            guard = 1.5 / max(1., scene.asset.fps or fps)
+            if frames - 2 * guard * fps >= preferred:
+                scene = replace(scene, start=scene.start + guard, end=scene.end - guard)
+                frames = int((scene.end - scene.start) * fps + 1e-6)
+            guarded.append((scene, frames))
+        if sum(frames for _, frames in guarded) >= target:
+            available = guarded
     material_remaining = sum(frames for _, frames in available)
     if material_remaining < target:
         raise StudioError(f"The {brief.target:g}s edit needs more distinct usable footage. "
@@ -162,27 +195,67 @@ def plan_shots(project: Project, brief: Brief, analysis: Analysis, beats: Beats,
 
     clips = []
     order = {asset.path: index for index, asset in enumerate(project.assets)}
+    # Retain a strong closing image when there is room for a distinct middle.
+    # Reserve its time before planning so an undersized leftover cannot end the edit.
+    closing = None
+    if remix and target >= 6 * fps and len(available) >= 4:
+        last = max(available, key=lambda item: item[0].end)
+        final, capacity = last
+        hold = min(capacity, round(brief.shot * fps), target // 4)
+        if (final.end >= .95 * final.asset.duration and final.quality >= .65
+                and hold >= round(.65 * fps) and material_remaining - capacity >= target - hold):
+            available.remove(last)
+            material_remaining -= capacity
+            target -= hold
+            closing = Clip(final.asset.path, round(final.end - hold / fps, 6), hold / fps,
+                           reason="Closing shot from the original edit")
+    selected = []
+    used: set[float] = set()
     previous = None
     elapsed = 0
     while elapsed < target:
         check_cancel(cancel)
         index = len(clips)
         position = elapsed / target
-        choice = max(range(len(available)),
-                     key=lambda i: _score(available[i][0], style, brief, index, position, previous, order))
-        scene, source_limit = available.pop(choice)
-        material_remaining -= source_limit
         remaining = target - elapsed
+
+        def rank(i: int) -> float:
+            candidate, capacity = available[i]
+            score = _score(candidate, style, brief, index, position, previous, order)
+            if remix:
+                score += _variety(candidate, selected, used)
+                # Avoid a cluster of tiny inserts or a stray few frames at the end.
+                score -= .28 * max(0., 1 - capacity / min(remaining, brief.shot * fps))
+                if 0 < remaining - capacity < preferred:
+                    score -= .55
+                if index == 0:
+                    score += .24 * min(candidate.motion, .65)
+                    if style.sequence in ("arc", "establish") and candidate.start < 1:
+                        score += .38
+                if position >= .80:
+                    score += .22 * candidate.start / candidate.asset.duration
+            return score
+
+        choice = max(range(len(available)), key=rank)
+        scene, source_limit = available.pop(choice)
+        selected.append(scene)
+        if scene.shot_start is not None:
+            used.add(scene.shot_start)
+        material_remaining -= source_limit
         required = min(remaining, max(minimum, remaining - material_remaining))
         pattern = (.4, -.45, .75, -.2, -.6)
         desired = brief.shot + style.variation * pattern[index % len(pattern)]
         if style.sequence in ("arc", "establish"):
             desired *= 1.20 if index == 0 or position >= .80 else (.84 if position >= .38 else 1)
         frames = min(max(required, round(desired * fps)), source_limit, remaining)
+        if remix and 0 < remaining - frames < preferred and source_limit >= remaining:
+            frames = remaining
         if 0 < remaining - frames < minimum:
             frames = remaining if source_limit >= remaining else remaining - minimum
         if brief.synchronize and available and frames < remaining:
-            frames = _beat_frames(beats, elapsed, frames, required, min(source_limit, remaining - minimum),
+            tail = preferred if remix else minimum
+            low = max(required, min(frames, round(.65 * fps))) if remix else required
+            frames = _beat_frames(beats, elapsed, frames, low, min(source_limit, remaining - tail),
                                   min(.36, desired * .24), fps)
 
         source_duration = frames / fps
@@ -201,6 +274,8 @@ def plan_shots(project: Project, brief: Brief, analysis: Analysis, beats: Beats,
         clips.append(Clip(scene.asset.path, round(scene.start + trim, 6), source_duration, reason=reason))
         elapsed += frames
         previous = scene
+    if closing is not None:
+        clips.append(closing)
     return clips
 
 
@@ -221,8 +296,16 @@ def generate(project: Project, tools: MediaTools, progress: Progress = quiet_pro
     readings = analyze(tools, result.assets, vision,
                        lambda fraction, message: progress(.05 + fraction * .65, message), cancel)
     result.notes.extend(readings.warnings)
+    if readings.cuts:
+        result.notes.append(f"Detected {readings.cuts} hard cuts in the analyzed footage.")
     if readings.duplicate_count:
         result.notes.append(f"Omitted {readings.duplicate_count} repeated or near-identical scenes.")
+    videos = [a for a in result.assets if a.kind == "video"]
+    if (len(videos) == 1 and result.music in ("", videos[0].path) and videos[0].audio_index >= 0
+            and re.search(r"\b(?:keep|use|preserve) (?:the )?original (?:music|soundtrack)\b", result.prompt, re.I)):
+        result.music = videos[0].path
+        result.keep_source_audio = False
+        result.notes.append("Using the original soundtrack continuously under the new shot order.")
     beats = Beats(())
     if result.music:
         progress(.73, "Analyzing music")

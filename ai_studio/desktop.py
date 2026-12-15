@@ -383,8 +383,11 @@ class StudioWindow(QMainWindow):
         if placed:
             duration = (placed[-1].start_frame + placed[-1].frames) / fps
             lines += ["", f"{len(placed)} shots · {duration:.2f}s"]
-            lines.extend(f"{shot.start_frame / fps:06.2f}s · {shot.asset.name} · {shot.frames / fps:.2f}s"
-                         for shot in placed)
+            for shot in placed:
+                source = shot.asset.name
+                if shot.asset.kind == "video":
+                    source += f" from {shot.clip.start:.2f}s"
+                lines.append(f"{shot.start_frame / fps:06.2f}s · {source} · {shot.frames / fps:.2f}s")
         self.notes.setPlainText("\n".join(lines).strip())
 
     def _start(self, label, work, success) -> None:

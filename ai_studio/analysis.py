@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Event
@@ -32,6 +33,7 @@ class Scene:
     color: tuple[float, ...]
     tags: tuple[str, ...] = ()
     peak: float | None = None
+    shot_start: float | None = None
 
     @property
     def quality(self) -> float:
@@ -41,7 +43,6 @@ class Scene:
 @dataclass
 class Frame:
     thumb: np.ndarray
-    histogram: np.ndarray
     sharpness: float
     exposure: float
     face: bool
@@ -52,19 +53,17 @@ class Analysis:
     scenes: list[Scene]
     warnings: list[str]
     duplicate_count: int
+    cuts: int = 0
 
 
-def _probe_size(asset: Asset) -> tuple[int, int]:
-    scale = 256 / max(asset.width, asset.height)
+def _probe_size(asset: Asset, size: int = 256) -> tuple[int, int]:
+    scale = size / max(asset.width, asset.height)
     return max(32, round(asset.width * scale)), max(32, round(asset.height * scale))
 
 
 def _frame(frame: np.ndarray, face_detector, detect: bool) -> Frame:
     gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
     thumb = cv2.resize(gray, (24, 16), interpolation=cv2.INTER_AREA)
-    hsv = cv2.cvtColor(frame, cv2.COLOR_RGB2HSV)
-    hist = cv2.calcHist([hsv], [0, 1], None, [12, 4], [0, 180, 0, 256]).ravel()
-    hist /= max(1.0, hist.sum())
     lap = cv2.Laplacian(gray, cv2.CV_32F)
     sharp = float(np.clip(np.log1p(lap.var()) / 7.0, 0, 1))
     clipping = np.mean((gray < 13) | (gray > 247))
@@ -72,7 +71,7 @@ def _frame(frame: np.ndarray, face_detector, detect: bool) -> Frame:
     faces = ()
     if detect and not face_detector.empty():
         faces = face_detector.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(22, 22))
-    return Frame(thumb, hist, sharp, exposure, bool(len(faces)))
+    return Frame(thumb, sharp, exposure, bool(len(faces)))
 
 
 def _hash(rgb: np.ndarray) -> int:
@@ -81,57 +80,126 @@ def _hash(rgb: np.ndarray) -> int:
     return int.from_bytes(bits.tobytes(), "big")
 
 
-def _scenes(asset: Asset, rgb: np.ndarray, offset: float, span: float, detector,
-            cancel: Event | None) -> list[tuple[Scene, np.ndarray]]:
+def _active_picture(image: np.ndarray) -> np.ndarray:
+    """Ignore symmetric, nearly black side bars in already exported reels."""
+    width = image.shape[1]
+    occupied = np.flatnonzero(image.max(axis=0).max(axis=1) > 15)
+    if not occupied.size:
+        return image
+    inset = min(int(occupied[0]), width - 1 - int(occupied[-1]))
+    if width * .10 <= inset <= width * .40:
+        return image[:, inset:width - inset]
+    return image
+
+
+def _describe(asset: Asset, images: list[np.ndarray], first: float, last: float, detector,
+              cancel: Event | None) -> tuple[Scene, np.ndarray]:
+    images = [_active_picture(image) for image in images]
     frames = []
-    for index, image in enumerate(rgb):
+    for index, image in enumerate(images):
         check_cancel(cancel)
         frames.append(_frame(image, detector, index % SAMPLE_FPS == 0))
-    if not frames:
-        return []
-    starts = [0]
-    deltas = [0.0]
-    for index in range(1, len(frames)):
-        previous, current = frames[index - 1], frames[index]
-        delta = float(cv2.absdiff(previous.thumb, current.thumb).mean() / 255)
-        histogram = float(cv2.compareHist(previous.histogram, current.histogram, cv2.HISTCMP_BHATTACHARYYA))
-        cut = (delta > 0.135 and histogram > 0.40) or delta > 0.30
-        if cut and index - starts[-1] >= 2:
-            starts.append(index)
-        deltas.append(0.0 if cut else delta)
-    starts.append(len(frames))
-    results = []
-    for left, right in zip(starts, starts[1:]):
-        count = right - left
-        # Break up long takes so a busy moment can outrank an idle lead-in.
-        count_pieces = max(1, round(count / (SAMPLE_FPS * 4.5)))
-        bounds = [left + round(step * count / count_pieces) for step in range(count_pieces + 1)]
-        for start, end in zip(bounds, bounds[1:]):
-            selected = frames[start:end]
-            first = offset + start / SAMPLE_FPS
-            last = min(offset + span, offset + end / SAMPLE_FPS)
-            if asset.kind == "video" and last - first < 0.12:
-                continue
-            activity = deltas[start:end]
-            motion = float(min(1, np.percentile(activity, 75) * 5))
-            peak = offset + (start + int(np.argmax(activity))) / SAMPLE_FPS if motion else None
-            center = (start + end - 1) // 2
-            representative = rgb[center].copy()
-            color = tuple(float(channel) for channel in representative.mean(axis=(0, 1)) / 255)
-            results.append((Scene(
-                asset, first, last,
-                float(np.median([frame.sharpness for frame in selected])),
-                float(np.median([frame.exposure for frame in selected])),
-                motion, float(any(frame.face for frame in selected)),
-                _hash(representative), color, peak=peak,
-            ), representative))
-    return results
+    deltas = [0.] + [float(cv2.absdiff(a.thumb, b.thumb).mean() / 255)
+                     for a, b in zip(frames, frames[1:])]
+    motion = float(min(1, np.percentile(deltas, 75) * 5))
+    peak = first + int(np.argmax(deltas)) * (last - first) / len(frames) if motion else None
+    representative = images[len(images) // 2].copy()
+    color = tuple(float(channel) for channel in representative.mean(axis=(0, 1)) / 255)
+    return Scene(
+        asset, first, last,
+        float(np.median([frame.sharpness for frame in frames])),
+        float(np.median([frame.exposure for frame in frames])),
+        motion, float(any(frame.face for frame in frames)),
+        _hash(representative), color, peak=peak,
+    ), representative
+
+
+def _difference(a: np.ndarray, b: np.ndarray) -> float:
+    # Keep chroma changes even when the two shots have similar brightness.
+    active = max(_active_picture(a).size, _active_picture(b).size)
+    return cv2.norm(a, b, cv2.NORM_L1) / active
+
+
+def _hard_cuts(images: np.ndarray, cancel: Event | None) -> list[int]:
+    """Locate abrupt changes above local camera motion, ignoring single-frame flashes."""
+    changes = [0.]
+    for a, b in zip(images, images[1:]):
+        check_cancel(cancel)
+        changes.append(_difference(a, b))
+    cuts = []
+    for i, change in enumerate(changes):
+        if change < 12:
+            continue
+        neighbors = changes[max(1, i - 3):i] + changes[i + 1:i + 4]
+        baseline = float(np.median(neighbors)) if neighbors else 0.
+        if change < 9 + 2.5 * baseline:
+            continue
+        # If the image immediately returns, both edges belong to a flash.
+        if i + 1 < len(images) and _difference(images[i - 1], images[i + 1]) < change * .42:
+            continue
+        if i >= 2 and _difference(images[i - 2], images[i]) < change * .42:
+            continue
+        cuts.append(i)
+    return cuts
+
+
+def _video_shots(tools: MediaTools, asset: Asset, offset: float, span: float,
+                 cancel: Event | None) -> Iterator[tuple[float, float, list[np.ndarray]]]:
+    """Decode small proxies in bounded batches. Carry shot samples across batch edges."""
+    rate = min(asset.fps or 30., 60.)
+    # Some phone exports report a slightly lower average because of held frames.
+    if rate >= 1 and abs(rate - round(rate)) < .1:
+        rate = round(rate)
+    width, height = _probe_size(asset, 144)
+    batch = max(1, round(rate * 10))
+    total = max(1, round(span * rate))
+    first = 0
+    samples = []
+    stride = max(1, round(rate / SAMPLE_FPS))
+    for start in range(0, total, batch):
+        # Four frames of context on both sides keep cut tests valid at batch boundaries.
+        left = max(0, start - 4)
+        stop = min(total, start + batch)
+        right = min(total, stop + 4)
+        args = tools.input(asset.path, "-threads", "2", "-ss", number(offset + left / rate))
+        filters = f"fps={number(rate)}:start_time=0,scale={width}:{height}:flags=area"
+        buffer = tools.capture(
+            tools.command("-filter_threads", "2", *args, "-map", f"0:{asset.video_index}", "-an",
+                          "-frames:v", str(right - left), "-vf", filters, "-threads", "1",
+                          "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"),
+            timeout=120, cancel=cancel,
+        )
+        images = np.frombuffer(buffer, dtype=np.uint8).reshape(-1, height, width, 3)
+        if left + len(images) < stop - 1:
+            raise StudioError("Incomplete video proxy.")
+        cuts = [left + i for i in _hard_cuts(images, cancel) if start <= left + i < stop]
+        cursor = start
+        for end in [*cuts, stop]:
+            sample = cursor + (first - cursor) % stride
+            samples.extend(image.copy() for image in images[sample - left:end - left:stride])
+            if end != stop or stop == total:
+                if samples:
+                    last = span if end == total else end / rate
+                    yield offset + first / rate, offset + last, samples
+                first, samples = end, []
+            cursor = end
+        del images, buffer
+
+
+def _pieces(first: float, last: float, images: list[np.ndarray]):
+    # Only subdivide a long continuous take after locating its true boundaries.
+    pieces = max(1, round((last - first) / 4.5))
+    for index in range(pieces):
+        left = round(index * len(images) / pieces)
+        right = round((index + 1) * len(images) / pieces)
+        if right > left:
+            yield (first + (last - first) * index / pieces,
+                   first + (last - first) * (index + 1) / pieces, images[left:right])
 
 
 def _windows(duration: float) -> list[tuple[float, float]]:
     if duration <= MAX_WINDOWS * WINDOW_SECONDS:
-        return [(start, min(WINDOW_SECONDS, duration - start))
-                for start in range(0, int(np.ceil(duration)), WINDOW_SECONDS)]
+        return [(0., duration)]
     return [(float(start), WINDOW_SECONDS)
             for start in np.linspace(0, duration - WINDOW_SECONDS, MAX_WINDOWS)]
 
@@ -152,6 +220,7 @@ def analyze(tools: MediaTools, assets: list[Asset], vision: LocalVision | None =
     detector = cv2.CascadeClassifier(str(Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"))
     warnings = []
     scenes = []
+    cuts = 0
     semantic_candidates: list[tuple[int, float, np.ndarray]] = []
     for index, asset in enumerate(visuals):
         check_cancel(cancel)
@@ -164,29 +233,34 @@ def analyze(tools: MediaTools, assets: list[Asset], vision: LocalVision | None =
         if asset.duration > MAX_WINDOWS * WINDOW_SECONDS:
             warnings.append(f"Sampled {len(windows)} windows across {asset.name}.")
         asset_scenes = 0
-        width, height = _probe_size(asset)
         for window_index, (offset, span) in enumerate(windows):
             progress((index + window_index / len(windows)) / len(visuals), f"Analyzing {asset.name}")
-            filters = f"scale={width}:{height}:flags=area"
-            if asset.kind == "video":
-                filters = f"fps={SAMPLE_FPS}:start_time=0:round=up,{filters}"
             try:
-                args = tools.input(asset.path, "-threads", "2", "-ss", number(offset))
-                buffer = tools.capture(
-                    tools.command("-filter_threads", "2", *args, "-map", f"0:{asset.video_index}", "-an",
-                                  "-t", number(span), "-vf", filters, "-threads", "1",
-                                  "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"),
-                    timeout=120, cancel=cancel,
-                )
-                samples = np.frombuffer(buffer, dtype=np.uint8).reshape(-1, height, width, 3)
-                for scene, representative in _scenes(asset, samples, offset, span, detector, cancel):
-                    if vision is not None:
-                        semantic_candidates.append((len(scenes), scene.quality, representative))
-                        if len(semantic_candidates) > 48:
-                            semantic_candidates.sort(key=lambda candidate: candidate[1], reverse=True)
-                            semantic_candidates.pop()
-                    scenes.append(scene)
-                    asset_scenes += 1
+                if asset.kind == "image":
+                    width, height = _probe_size(asset)
+                    buffer = tools.capture(tools.command(
+                        *tools.input(asset.path), "-map", f"0:{asset.video_index}", "-an", "-frames:v", "1",
+                        "-vf", f"scale={width}:{height}:flags=area", "-threads", "1",
+                        "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+                    ), cancel=cancel)
+                    shots = [(0., 1., [np.frombuffer(buffer, dtype=np.uint8).reshape(height, width, 3)])]
+                else:
+                    shots = _video_shots(tools, asset, offset, span, cancel)
+                for shot_index, (first, last, images) in enumerate(shots):
+                    if shot_index:
+                        cuts += 1
+                    if last - first < .12:
+                        continue
+                    for start, end, selected in _pieces(first, last, images):
+                        scene, representative = _describe(asset, selected, start, end, detector, cancel)
+                        scene = replace(scene, shot_start=first)
+                        if vision is not None:
+                            semantic_candidates.append((len(scenes), scene.quality, representative))
+                            if len(semantic_candidates) > 48:
+                                semantic_candidates.sort(key=lambda candidate: candidate[1], reverse=True)
+                                semantic_candidates.pop()
+                        scenes.append(scene)
+                        asset_scenes += 1
             except Cancelled:
                 raise
             except (StudioError, ValueError) as exc:
@@ -207,4 +281,4 @@ def analyze(tools: MediaTools, assets: list[Asset], vision: LocalVision | None =
         if not any(similar(scene, other) for other in unique):
             unique.append(scene)
     progress(1.0, "Media analysis complete")
-    return Analysis(unique, warnings, len(scenes) - len(unique))
+    return Analysis(unique, warnings, len(scenes) - len(unique), cuts)

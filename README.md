@@ -12,6 +12,16 @@ AI Studio analyzes videos, images and music on your computer and renders a playa
 
 For a 30-second reel, start with at least 40 seconds of distinct, usable footage and a soundtrack with a clear beat. Save the edit with **Ctrl+S**. To render the same shots again without replanning, use **Project → Export current cuts as MP4**. Keep the sources available when reopening a saved project.
 
+## Remix an already edited video
+
+Import one finished video and try *“30-second cinematic montage, 16:9, keep original music, beat synced, natural, hard cuts.”* Choose **Fit** to keep the whole frame. Choose the aspect ratio that matches your source. A 30-second remix needs enough distinct material, so choose a shorter duration for a short clip.
+
+AI Studio looks for hard cuts on small video frames at up to 60 fps. With at least two cuts in a single video, montage planning favors different moments and avoids consecutive near-identical views. Documentary retains its existing ordering preference. The shot list shows each selection’s original start time.
+
+**Keep original music** uses the entire audio mix from the start as one uninterrupted track, including any dialogue. You can also select the video and click **Use as music** with camera audio unchecked. Choose a separate song to replace the mix. For synchronized speech, keep the camera audio with its shots instead.
+
+The planner uses visual scoring and timing. It can miss dissolves, confuse sudden motion with edits, or separate the setup and punchline of a joke. Black side bars are ignored for scoring and remain in the rendered picture. Videos longer than 280 seconds are sampled in ten windows.
+
 ## Optional editable timeline
 
 Use **Project → Export current cuts to Resolve** to reuse the same shots, or **Generate Resolve timeline** to plan a new edit. Save a Resolve XML file and keep the generated `-resolve-music.wav` and source media at their original paths. In [DaVinci Resolve Free](https://www.blackmagicdesign.com/products/davinciresolve), choose **File → Import → Timeline** and select the XML. Windows timeline import remains under investigation. See the [Resolve testing notes](DEVELOPMENT_STATUS.md#resume-windows-acceptance-testing) if the project stays empty.

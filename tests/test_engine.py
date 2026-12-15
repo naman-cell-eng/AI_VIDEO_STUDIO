@@ -147,3 +147,49 @@ def test_prompt_supports_documentary_luxury_and_emotional_presets():
     assert interpret("documentary-style video with subtitles", "Custom", 30).preset == "Documentary"
     assert interpret("make a product advertisement", "Custom", 30).preset == "Luxury"
     assert interpret("emotional travel montage with gentle pacing", "Custom", 30).preset == "Emotional"
+
+
+def test_edit_boundaries_ignore_flash_and_detect_portrait_cuts():
+    from ai_studio.analysis import _hard_cuts
+
+    # Equal-luma color changes inside a vertical clip embedded in a wide frame.
+    images = np.zeros((35, 54, 96, 3), dtype=np.uint8)
+    images[:12, :, 33:63] = (200, 0, 0)
+    images[12:20, :, 33:63] = (0, 102, 0)
+    images[20:, :, 33:63] = (0, 0, 230)
+    images[5] = 255
+    assert _hard_cuts(images, None) == [12, 20]
+    # A continuous pan or fade should not produce a run of false cuts.
+    ramp = np.arange(0, 250, 15, dtype=np.uint8)[:, None, None, None]
+    assert _hard_cuts(np.tile(ramp, (1, 16, 24, 3)), None) == []
+
+
+def test_remix_keeps_selected_shots_inside_source_cuts(tools, tmp_path):
+    from ai_studio.project import Export
+
+    # Includes a cut exactly at the decoder batch edge, another 11 frames later,
+    # and a long take spanning the former artificial 28-second window edge.
+    boundaries = [0, 47, 131, 240, 251, 382, 618, 705, 744]
+    colors = ["red", "blue", "yellow", "cyan", "green", "orange", "magenta", "pink"]
+    args = []
+    for first, last, color in zip(boundaries, boundaries[1:], colors):
+        args.extend(["-f", "lavfi", "-i", f"color={color}:s=160x90:r=24:d={(last-first)/24:.9f}"])
+    concat = "".join(f"[{i}:v]" for i in range(len(colors))) + f"concat=n={len(colors)}:v=1:a=0"
+    source = ffmpeg(tools, tmp_path / "Edited.mp4", *args,
+                    "-f", "lavfi", "-i", "sine=f=220:d=31",
+                    "-filter_complex", concat, "-c:v", "libx264", "-threads", "2", "-c:a", "aac")
+    asset = tools.probe(source)
+    analysis = analyze(tools, [asset])
+    assert analysis.cuts == len(colors) - 1
+    assert sorted(round(s.shot_start * 24) for s in analysis.scenes) == boundaries[:-1]
+    project = Project(assets=[asset], preset="Travel", target=12, export=Export("16:9", 720, 24),
+                      prompt="Keep original music, beat synced", keep_source_audio=True)
+    edited = generate(project, tools)
+    assert edited.music == asset.path and not edited.keep_source_audio
+    assert not project.music and project.keep_source_audio
+    assert sum(p.frames for p in edited.placements()) == 288
+    starts = [c.start for c in edited.clips]
+    assert starts != sorted(starts)
+    for clip in edited.clips:
+        assert any(a - 1e-4 <= clip.start * 24 and (clip.start + clip.duration) * 24 <= b + 1e-4
+                   for a, b in zip(boundaries, boundaries[1:]))
