@@ -1,4 +1,4 @@
-"""Desktop controls for local planning and Resolve handoff."""
+"""Desktop controls for local planning, MP4 rendering and Resolve handoff."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ import tempfile
 from pathlib import Path
 from threading import Event, Thread
 
-from PySide6.QtCore import QObject, QSettings, QSize, QStandardPaths, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import QObject, QSettings, QSize, QStandardPaths, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
     QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
-from .director import PRESETS
+from .delivery import DeliveryOptions, DeliveryResult, render_mp4
+from .director import PRESETS, generate
 from .media import AUDIO, MEDIA_EXTENSIONS, MediaTools, check_cancel
 from .project import (
     FRAME_RATES, PROJECT_SUFFIX, RATIOS, RESOLUTIONS, Asset, Cancelled, Export, Project, StudioError,
@@ -82,6 +83,7 @@ class StudioWindow(QMainWindow):
         self.settings = settings
         self.project = Project()
         self.project_path: Path | None = None
+        self.last_video: Path | None = None
         self.thumbnails: dict[str, bytes] = {}
         self._loading = False
         self._closing = False
@@ -94,7 +96,7 @@ class StudioWindow(QMainWindow):
         self.autosave = QTimer(self, singleShot=True, interval=500)
         self.autosave.timeout.connect(self._draft)
 
-        self.setWindowTitle("AI Studio for DaVinci Resolve")
+        self.setWindowTitle("AI Studio")
         self.resize(980, 690)
         self.setMinimumSize(760, 590)
         self.setAcceptDrops(True)
@@ -114,6 +116,9 @@ class StudioWindow(QMainWindow):
         project.addAction("&Save", "Ctrl+S", self.save)
         project.addAction("Save &as…", "Ctrl+Shift+S", lambda: self.save(choose=True))
         project.addSeparator()
+        self.mp4_export_action = project.addAction(
+            "Export current cuts as MP4…", lambda: self.mp4_dialog(plan=False)
+        )
         self.resolve_export_action = project.addAction(
             "Export current cuts to Resolve…", lambda: self.resolve_dialog(plan=False)
         )
@@ -123,7 +128,7 @@ class StudioWindow(QMainWindow):
         self.check_action = help_menu.addAction("Check Resolve XML…", self.check_resolve_dialog)
         self.demo_action = help_menu.addAction("Generate Resolve test files…", self.resolve_demo_dialog)
         help_menu.addAction("About AI Studio", lambda: QMessageBox.about(
-            self, "About AI Studio", f"AI Studio {__version__}\nLocal rough cuts for DaVinci Resolve Free."
+            self, "About AI Studio", f"AI Studio {__version__}\nLocal video editing and Resolve timeline export."
         ))
 
     def _layout(self) -> None:
@@ -132,13 +137,16 @@ class StudioWindow(QMainWindow):
         layout = QVBoxLayout(root)
         layout.setContentsMargins(14, 12, 14, 12)
         header = QHBoxLayout()
-        header.addWidget(_label("AI Studio for Resolve"))
+        header.addWidget(_label("AI Studio"))
         self.project_name = _label("")
         header.addWidget(self.project_name)
         header.addStretch()
         self.resolve_button = _button("Generate Resolve timeline…", self.resolve_dialog)
-        self.resolve_button.setDefault(True)
         header.addWidget(self.resolve_button)
+        self.mp4_button = _button("Generate MP4…", self.mp4_dialog)
+        self.mp4_button.setToolTip("Plan a new edit from your media and prompt, then render it locally.")
+        self.mp4_button.setDefault(True)
+        header.addWidget(self.mp4_button)
         layout.addLayout(header)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -159,7 +167,9 @@ class StudioWindow(QMainWindow):
         self.bar.setFixedWidth(130)
         self.bar.setTextVisible(False)
         self.cancel_button = _button("Cancel", self.cancel)
+        self.open_video_button = _button("Open last MP4", self.open_video)
         status.addWidget(self.message, 1)
+        status.addWidget(self.open_video_button)
         status.addWidget(self.bar)
         status.addWidget(self.cancel_button)
         layout.addLayout(status)
@@ -217,7 +227,14 @@ class StudioWindow(QMainWindow):
         form.addRow(self.compatible_media)
         layout.addLayout(form)
         self.export_summary = _label("")
-        layout.addWidget(self.export_summary)
+        output = QHBoxLayout()
+        output.addWidget(self.export_summary, 1)
+        output.addWidget(_label("MP4 framing"))
+        self.framing = QComboBox()
+        self.framing.addItem("Fill · crop edges", "fill")
+        self.framing.addItem("Fit · keep full frame", "fit")
+        output.addWidget(self.framing)
+        layout.addLayout(output)
 
         self.vision = self._model_field(layout, "Optional local CLIP model", "Choose CLIP folder")
         self.subtitles = self._model_field(layout, "Optional local Whisper model for subtitles",
@@ -276,7 +293,7 @@ class StudioWindow(QMainWindow):
     def _summarize_export(self) -> None:
         settings = self._output_settings()
         width, height = settings.dimensions()
-        self.export_summary.setText(f"{width} × {height} · {settings.fps} fps · Resolve timeline")
+        self.export_summary.setText(f"{width} × {height} · {settings.fps} fps")
 
     def _snapshot(self) -> Project:
         project = self.project.copy()
@@ -338,7 +355,11 @@ class StudioWindow(QMainWindow):
 
     def _buttons(self) -> None:
         idle = self._job is None
-        self.resolve_button.setEnabled(idle and any(asset.kind in ("image", "video") for asset in self.project.assets))
+        can_generate = idle and any(asset.kind in ("image", "video") for asset in self.project.assets)
+        self.resolve_button.setEnabled(can_generate)
+        self.mp4_button.setEnabled(can_generate)
+        self.mp4_export_action.setEnabled(idle and bool(self.project.clips))
+        self.open_video_button.setVisible(idle and self.last_video is not None)
         self.resolve_export_action.setEnabled(idle and bool(self.project.clips))
         self.check_action.setEnabled(idle)
         self.demo_action.setEnabled(idle)
@@ -372,6 +393,7 @@ class StudioWindow(QMainWindow):
         self._job = Event()
         cancel = self._job
         self._after_job = success
+        self.message.setToolTip("")
         self._progress(0, label)
         self._buttons()
 
@@ -559,6 +581,59 @@ class StudioWindow(QMainWindow):
             destination, self.tools, progress=progress, cancel=cancel
         ), complete)
 
+    def mp4_dialog(self, *, plan: bool = True) -> None:
+        directory = self.settings.value("export_directory", str(Path.home()), type=str)
+        default = Path(directory) / (self.project.name + ".mp4")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save video", str(default), "MP4 video (*.mp4)",
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not path:
+            return
+        output = Path(path if path.lower().endswith(".mp4") else path + ".mp4")
+        if output.exists() or output.is_symlink():
+            self._report_error(StudioError(f"{output.name} already exists. Choose a new filename."))
+            return
+        project = self._snapshot()
+        options = DeliveryOptions(encoder="auto", framing=self.framing.currentData())
+
+        def work(progress, cancel) -> tuple[Project, DeliveryResult]:
+            edit = project
+            if plan:
+                edit = generate(project, self.tools, lambda ratio, label: progress(.35 * ratio, label), cancel)
+            check_cancel(cancel)
+            offset = .35 if plan else 0
+            result = render_mp4(
+                edit, output, self.tools, options, cancel=cancel,
+                progress=lambda ratio, label: progress(offset + (1 - offset) * ratio, label),
+            )
+            return edit, result
+
+        def complete(payload: tuple[Project, DeliveryResult]) -> None:
+            edit, result = payload
+            self.last_video = result.path
+            self.settings.setValue("export_directory", str(result.path.parent))
+            self.open_video_button.setToolTip(str(result.path))
+            if plan:
+                self._apply_plan(edit)
+            else:
+                self._refresh_timeline()
+                self._buttons()
+            encoder = "NVIDIA" if result.encoder == "h264_nvenc" else "CPU"
+            self.message.setText(f"Saved {result.path.name} · {float(result.duration):.2f}s · {encoder}")
+            self.message.setToolTip(str(result.path))
+            if result.notes:
+                self.notes.setPlainText("\n".join([self.notes.toPlainText(), "", *result.notes]))
+
+        self.last_video = None
+        self._start("Preparing MP4", work, complete)
+
+    def open_video(self) -> None:
+        if self.last_video is None:
+            return
+        if not self.last_video.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.last_video))):
+            self._report_error(StudioError(f"Could not open the video at {self.last_video}"))
+
     def resolve_dialog(self, *, plan: bool = True) -> None:
         directory = self.settings.value("export_directory", str(Path.home()), type=str)
         default = str(Path(directory) / (self.project.name + ".xml"))
@@ -716,6 +791,7 @@ class StudioWindow(QMainWindow):
     def _replace_project(self, project: Project, path: Path | None) -> None:
         self.project = project
         self.project_path = path
+        self.last_video = None
         self.thumbnails.clear()
         self._dirty = False
         self._load_options()

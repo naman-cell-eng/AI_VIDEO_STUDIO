@@ -1,18 +1,25 @@
 # AI Studio development status
 
-Updated December 3, 2026 (IST).
+Updated December 15, 2026 (IST).
 
 ## Current phase
 
-The editable DaVinci Resolve Free handoff is the primary workflow. Compatible-media exports and enhanced diagnostics are published. Optional headless MP4 delivery from the same saved cut plan is implemented. The Windows Resolve Free acceptance check is paused at timeline import.
+The desktop app can generate and play a standalone MP4 through the default video player. Editable Resolve export remains available. Windows Resolve Free timeline import is still unverified.
 
-## Measured development interval
+### December 15 verification
+
+- The desktop **Generate MP4** action planned ten shots from test media and rendered a 30-second vertical reel on CPU. FFprobe reported 900 H.264 frames at 1080 × 1920 and 30 seconds of AAC audio. FFmpeg decoded both streams without errors. The desktop test ran offscreen on Linux.
+- The regression suite passed 22 tests locally and skipped two Windows launcher tests. It covers selecting Fit, cancelling the save dialog, protecting existing files, automatic CPU fallback, handing the MP4 to the system player and exporting the saved cuts again after changing the prompt.
+- The Windows inspection reported an NVENC API mismatch. FFmpeg required 13.1 and the driver exposed 13.0. The desktop uses automatic encoder selection. CPU export remains available. Playback on that laptop is pending.
+- The inspected XML had seven missing references after the media folder moved, including a missing soundtrack. Regenerate the XML from the current media folder and check paths before import. This finding does not explain the earlier bundled OTIOZ failure.
+
+## December 3 development interval
 
 - The immediate run began around 15:47 IST. The prior checkpoint recorded approximately 22 minutes of wall-clock time through 16:09 IST. The local checkout had unpublished edits last modified around 16:11 IST.
 - This continuation first measured the workspace clock at 19:48:13 IST. The published branch was still at `7704d64`, and no active coding session was evident. The continuation took over the compatible-media commit and the MP4 draft.
 - This continuation recorded a wall-clock interval of 19:48:13–20:00:29 IST (12 minutes 16 seconds) through verification of both CI jobs. The planning cutoff is 20:47 IST. There is no measured total for active coding across the intervening hours.
 
-## Implementation and verification
+## December 3 implementation and verification
 
 | Work | Status | Evidence |
 | --- | --- | --- |

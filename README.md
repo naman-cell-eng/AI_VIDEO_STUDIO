@@ -1,16 +1,20 @@
-# AI Studio for DaVinci Resolve
+# AI Studio
 
-AI Studio analyzes local videos, images and music, then builds an editable rough cut for **DaVinci Resolve Free**. Import the generated timeline into Resolve to review the cut, finish it and render it. Planning runs locally on the CPU.
+AI Studio analyzes videos, images and music on your computer and renders a playable MP4 from your prompt. You can also export an editable rough cut for **DaVinci Resolve Free**. Resolve is optional for MP4 export.
 
 ## Windows 11 quick start
 
-1. Install [64-bit Python 3.11 or 3.12](https://www.python.org/downloads/) and [DaVinci Resolve Free](https://www.blackmagicdesign.com/products/davinciresolve).
+1. Install [64-bit Python 3.11 or 3.12](https://www.python.org/downloads/).
 2. Clone this repository or download and extract its ZIP. Run **Setup-Windows.cmd** to set up Python dependencies and install FFmpeg if needed.
 3. Open **Start-AI-Studio.cmd**. Drag in videos or stills and choose a soundtrack.
-4. Choose **Cinematic** or write a prompt such as *“30-second cinematic reel, vertical 9:16, beat-synced cuts, title ‘Between Classes’.”* Click **Generate Resolve timeline** and save a **Resolve XML** (`.xml`) file.
-5. Open a new project in Resolve. Choose **File → Import → Timeline**, select the `.xml`, and allow source media to import if prompted. Review the timeline on the **Edit** page and render it from **Deliver**.
+4. Try *“30-second cinematic reel, vertical 9:16, beat-synced cuts.”* Under **MP4 framing**, choose **Fill** to crop the edges or **Fit** to keep the entire image.
+5. Click **Generate MP4**, choose a new filename and wait for the export to finish. Click **Open last MP4** to play it in your default video player. The desktop app tests NVIDIA encoding and switches to CPU encoding if needed.
 
-For a 30-second reel, start with at least 40 seconds of distinct, usable footage and a soundtrack with a clear beat. AI Studio reports insufficient footage rather than repeating the same shots to fill time. Keep the generated `-resolve-music.wav` and source media at their original paths so the timeline can link to them.
+For a 30-second reel, start with at least 40 seconds of distinct, usable footage and a soundtrack with a clear beat. Save the edit with **Ctrl+S**. To render the same shots again without replanning, use **Project → Export current cuts as MP4**. Keep the sources available when reopening a saved project.
+
+## Optional editable timeline
+
+Use **Project → Export current cuts to Resolve** to reuse the same shots, or **Generate Resolve timeline** to plan a new edit. Save a Resolve XML file and keep the generated `-resolve-music.wav` and source media at their original paths. In [DaVinci Resolve Free](https://www.blackmagicdesign.com/products/davinciresolve), choose **File → Import → Timeline** and select the XML. Windows timeline import remains under investigation. See the [Resolve testing notes](DEVELOPMENT_STATUS.md#resume-windows-acceptance-testing) if the project stays empty.
 
 ## What AI Studio automates
 
@@ -21,7 +25,7 @@ For a 30-second reel, start with at least 40 seconds of distinct, usable footage
 | Sequencing | Ranks and trims source moments, varies pacing across the edit, and aligns eligible cuts with detected music onsets |
 | Resolve handoff | Exports frame-aligned Resolve XML with the source clips, stills and a separate 48 kHz PCM soundtrack. FCPXML is also available. The soundtrack is trimmed or looped to fit. |
 
-The default export is **30 seconds at 30 fps in 1080 × 1920**. The first interchange supports straight cuts. Apply grading, effects, reframing, titles and retiming in Resolve. Resolving a prompt into a cut is automatic. Opening the file and starting the Resolve Free render are manual steps.
+The default export is **30 seconds at 30 fps in 1080 × 1920**. MP4 supports preset looks and dips to black. Resolve timelines use straight cuts. Add titles, advanced grading and retiming in Resolve.
 
 ## Media that Resolve cannot decode
 
@@ -29,7 +33,7 @@ Enable **Prepare compatible media for Resolve** before exporting, or use `--prep
 
 ## Optional local subtitles
 
-Choose a local Faster-Whisper model folder for a synchronized `.srt` from the source speech. Keep camera audio enabled if the speech should be audible under your soundtrack. Import the SRT into a subtitle track in Resolve. [Setup and model options](docs/THIRD_PARTY.md)
+Choose a local Faster-Whisper model folder for selectable MP4 subtitles or a synchronized `.srt` for Resolve. Keep camera audio enabled if the speech should be audible under your soundtrack. [Setup and model options](docs/THIRD_PARTY.md)
 
 ## Command line
 
@@ -51,6 +55,6 @@ To render a review video locally from the same saved plan:
 
 The command renders SDR H.264 with AAC audio when the plan contains a soundtrack or enabled camera audio. It uses the plan's dimensions, cut timing and soundtrack. Successful local transcription is added as a selectable MP4 subtitle track. Use `--look natural --transition cut` for an ungraded straight-cut file, or `--framing fit` to letterbox instead of center cropping. The `auto` look and transition use the saved preset and prompt. Use Resolve for HDR delivery and editable finishing.
 
-CPU encoding is the default. `--encoder auto` attempts an NVIDIA test encode and falls back to CPU if needed. `--encoder nvenc` requires a working NVIDIA encoder and reports a failure if it cannot use it. Analysis and local models use the CPU.
+The CLI defaults to CPU encoding. `--encoder auto` attempts an NVIDIA test encode and falls back to CPU if needed. `--encoder nvenc` requires a working NVIDIA encoder and reports a failure if it cannot use it. Analysis and local models use the CPU.
 
 See the [Resolve import and validation guide](docs/RESOLVE.md), [roadmap](docs/ROADMAP.md), [architecture](docs/ARCHITECTURE.md), [troubleshooting](docs/TROUBLESHOOTING.md), and [optional model setup](docs/THIRD_PARTY.md).

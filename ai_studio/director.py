@@ -236,9 +236,9 @@ def generate(project: Project, tools: MediaTools, progress: Progress = quiet_pro
                     if beats.positions else "Music onsets were too weak for beat alignment.")
             result.notes.append(note)
     if brief.finishing_requested:
-        result.notes.append("Apply the requested grade, transitions or retiming in Resolve after import.")
+        result.notes.append("MP4 supports preset looks, cuts and dips to black. Use Resolve for advanced effects or retiming.")
     if re.search(r"\b(?:captions?|subtitles?)\b", result.prompt, re.I) and not result.subtitle_model:
-        result.notes.append("Select a local Whisper model if you want an automatic SRT subtitle file.")
+        result.notes.append("Select a local Whisper model for automatic subtitles.")
     progress(.91, f"Planning a {brief.preset.lower()} edit")
     result.clips = plan_shots(result, brief, readings, beats, cancel)
     placed = result.placements()
